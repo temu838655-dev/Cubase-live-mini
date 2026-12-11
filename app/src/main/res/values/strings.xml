@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cubase Live Mini</string>
+    <string name="notif_channel_name">Âm thanh trực tiếp</string>
+    <string name="notif_channel_desc">Giữ engine âm thanh chạy khi app ở chế độ nền</string>
+    <string name="notif_title">Cubase Live Mini đang chạy</string>
+    <string name="notif_text">Engine âm thanh độ trễ thấp đang hoạt động</string>
+    <string name="notif_action_stop">Dừng</string>
+</resources>

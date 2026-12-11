@@ -1,0 +1,164 @@
+package com.cubaselive.mini.ui.studio
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cubaselive.mini.audio.EngineStatus
+import com.cubaselive.mini.ui.components.Glyph
+import com.cubaselive.mini.ui.components.StatePlaceholder
+import com.cubaselive.mini.ui.components.StudioSkeleton
+import com.cubaselive.mini.ui.theme.Studio
+import com.cubaselive.mini.ui.theme.UiText
+import java.io.File
+
+@Composable
+fun StudioScreen(
+    vm: StudioViewModel,
+    onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onShareRecording: (File) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    // A live singer should not have the screen lock mid-song.
+    val view = LocalView.current
+    val keepAwake = state.isEngineActive
+    DisposableEffect(keepAwake) {
+        view.keepScreenOn = keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(Studio.Bg)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        StudioHeader(status = state.status, onOpenSettings = onOpenSettings)
+        when (state.phase) {
+            StudioPhase.Loading -> StudioSkeleton()
+
+            StudioPhase.FatalError -> StatePlaceholder(
+                glyph = Glyph.Warning,
+                title = UiText.FATAL_TITLE,
+                message = listOfNotNull(UiText.FATAL_MESSAGE, state.engineLoadError).joinToString("\n\n"),
+                actionLabel = UiText.EXPORT_LOG,
+                onAction = onOpenSettings,
+                tint = Studio.Danger,
+            )
+
+            StudioPhase.NeedPermission -> StatePlaceholder(
+                glyph = if (state.micPermanentlyDenied) Glyph.Lock else Glyph.Mic,
+                title = UiText.PERM_TITLE,
+                message = if (state.micPermanentlyDenied) UiText.PERM_DENIED_MESSAGE else UiText.PERM_MESSAGE,
+                actionLabel = if (state.micPermanentlyDenied) UiText.PERM_OPEN_SETTINGS else UiText.PERM_GRANT,
+                onAction = if (state.micPermanentlyDenied) onOpenAppSettings else onRequestPermission,
+            )
+
+            StudioPhase.NoInput -> StatePlaceholder(
+                glyph = Glyph.MicOff,
+                title = UiText.NO_INPUT_TITLE,
+                message = UiText.NO_INPUT_MESSAGE,
+                actionLabel = UiText.RESCAN,
+                onAction = { vm.rescan() },
+            )
+
+            StudioPhase.Ready -> StudioContent(vm = vm, state = state, onShareRecording = onShareRecording)
+        }
+    }
+}
+
+@Composable
+private fun StudioContent(
+    vm: StudioViewModel,
+    state: StudioUiState,
+    onShareRecording: (File) -> Unit,
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (state.advice.isNotEmpty()) {
+                item(key = "advice") { AdviceBanners(state.advice) }
+            }
+            item(key = "engine") {
+                EnginePanel(
+                    inputs = state.inputs,
+                    outputs = state.outputs,
+                    selectedInput = state.selectedInput,
+                    selectedOutput = state.selectedOutput,
+                    status = state.status,
+                    busy = state.busy,
+                    startError = state.startError,
+                    engineError = state.engineError,
+                    recording = state.recording,
+                    suggestLowEnd = state.suggestLowEnd,
+                    probe = state.probe,
+                    info = vm.info,
+                    onSelectInput = { vm.selectInput(it) },
+                    onSelectOutput = { vm.selectOutput(it) },
+                    onToggle = {
+                        when (state.status) {
+                            EngineStatus.Running, EngineStatus.Restarting -> vm.stopEngine()
+                            EngineStatus.Error -> vm.retryEngine()
+                            else -> vm.startEngine()
+                        }
+                    },
+                    onRetry = { vm.retryEngine() },
+                    onProbe = { vm.runProbe() },
+                    onEnableLowEnd = { vm.setLowEnd(true) },
+                    onDismissLowEnd = { vm.dismissLowEndHint() },
+                )
+            }
+            item(key = "meters") { MetersPanel(vm.meters) }
+            item(key = "gate") {
+                GatePanel(gate = state.gate, onChange = { vm.updateGate(it) }, meters = vm.meters)
+            }
+            item(key = "compressor") {
+                CompressorPanel(compressor = state.compressor, onChange = { vm.updateCompressor(it) })
+            }
+            item(key = "mixer") {
+                MixerPanel(mixer = state.mixer, onChange = { vm.updateMixer(it) })
+            }
+            item(key = "sfx") { SfxPanel(onTrigger = { vm.triggerSfx(it) }) }
+            item(key = "record") {
+                RecordPanel(
+                    format = state.recordFormat,
+                    recording = state.recording,
+                    recordBusy = state.recordBusy,
+                    exporting = state.exporting,
+                    canRecord = state.isRunning,
+                    recordMessage = state.recordMessage,
+                    lastRecording = state.lastRecording,
+                    info = vm.info,
+                    onFormat = { vm.setRecordFormat(it) },
+                    onToggle = { vm.toggleRecording() },
+                    onShare = onShareRecording,
+                    onDismiss = { vm.dismissRecording() },
+                )
+            }
+        }
+    }
+}

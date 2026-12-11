@@ -1,0 +1,140 @@
+package com.cubaselive.mini.ui.theme
+
+import java.util.Locale
+
+/** Every user-visible string. Vietnamese only for now; one place to translate later. */
+object UiText {
+    const val APP_TITLE = "CUBASE LIVE MINI"
+    const val SETTINGS = "Cài đặt"
+    const val BACK = "Quay lại"
+    const val LOADING = "Đang tải"
+    const val RETRY = "Thử lại"
+
+    // Status chip
+    const val STATUS_STOPPED = "NGHỈ"
+    const val STATUS_STARTING = "ĐANG MỞ"
+    const val STATUS_LIVE = "TRỰC TIẾP"
+    const val STATUS_RESTARTING = "KẾT NỐI LẠI"
+    const val STATUS_ERROR = "LỖI"
+
+    // Permission
+    const val PERM_TITLE = "Cần quyền micro"
+    const val PERM_MESSAGE = "Cubase Live Mini cần micro để thu và xử lý giọng hát trực tiếp. Âm thanh chỉ được xử lý trên máy của bạn."
+    const val PERM_DENIED_MESSAGE = "Quyền micro đã bị từ chối. Hãy bật lại trong cài đặt ứng dụng để tiếp tục."
+    const val PERM_GRANT = "Cấp quyền micro"
+    const val PERM_OPEN_SETTINGS = "Mở cài đặt ứng dụng"
+
+    // Empty / fatal
+    const val NO_INPUT_TITLE = "Không tìm thấy micro"
+    const val NO_INPUT_MESSAGE = "Hãy cắm tai nghe có mic hoặc micro USB, rồi quét lại thiết bị."
+    const val RESCAN = "Quét lại thiết bị"
+    const val FATAL_TITLE = "Engine âm thanh không khởi động được"
+    const val FATAL_MESSAGE = "Không nạp được thư viện âm thanh gốc của app. Hãy mở Cài đặt, xuất log lỗi và gửi cho nhà phát triển."
+    const val EXPORT_LOG = "Xuất log lỗi"
+
+    // Engine panel
+    const val PANEL_ENGINE = "Engine"
+    const val INPUT_LABEL = "Micro"
+    const val OUTPUT_LABEL = "Đầu ra (loa / tai nghe)"
+    const val START = "BẬT ENGINE"
+    const val STOP = "DỪNG ENGINE"
+    const val ADVICE_SPEAKER = "Đang dùng loa ngoài và mic máy: nghe lại giọng sẽ bị hú. Hãy cắm tai nghe, hoặc tắt \"Nghe lại giọng\" ở Mixer."
+    const val ADVICE_BLUETOOTH = "Tai nghe Bluetooth trễ 100–300 ms, không hợp để hát live. Dùng tai nghe có dây nếu có thể."
+    const val START_FAILED_TITLE = "Không mở được engine"
+    const val ENGINE_ERROR_TITLE = "Engine gặp lỗi"
+    const val ENGINE_RECONNECTING = "Thiết bị âm thanh vừa thay đổi, đang kết nối lại…"
+    const val LOW_END_HINT = "Phát hiện nhiều lần vỡ tiếng (xrun). Bật Chế độ máy yếu để ổn định hơn?"
+    const val LOW_END_ENABLE = "Bật ngay"
+    const val LATER = "Để sau"
+
+    const val STAT_RTT = "ĐỘ TRỄ VÒNG"
+    const val STAT_BUFFER = "BUFFER"
+    const val STAT_API = "API"
+    const val STAT_XRUN = "XRUN"
+    const val STAT_CPU = "CPU"
+
+    const val PROBE_BUTTON = "Đo độ trễ"
+    const val PROBE_RUNNING = "Đang đo…"
+    const val PROBE_NEEDS_ENGINE = "Bật engine để đo độ trễ"
+    const val PROBE_HINT = "Đặt mic gần loa. Với tai nghe, hãy đưa mic sát tai nghe."
+    const val PROBE_FAIL_NOT_RUNNING = "Engine chưa chạy hoặc đang ghi âm."
+    const val PROBE_FAIL_NO_SIGNAL = "Không thu được tiếng bíp. Tăng âm lượng, đưa mic gần loa rồi đo lại."
+    const val PROBE_FAIL_INCONSISTENT = "Kết quả các lần bíp không khớp nhau (môi trường ồn). Đo lại ở nơi yên tĩnh hơn."
+    const val PROBE_FAIL_TOO_SHORT = "Dữ liệu thu quá ngắn. Hãy đo lại."
+    const val PROBE_FAIL_TIMEOUT = "Hết thời gian chờ phép đo. Hãy đo lại."
+
+    // Meters
+    const val PANEL_METERS = "Mức tín hiệu"
+    const val METER_IN = "VÀO"
+    const val METER_OUT_L = "RA L"
+    const val METER_OUT_R = "RA R"
+    const val METER_GR = "NÉN"
+
+    // DSP
+    const val PANEL_GATE = "Cổng ồn"
+    const val PANEL_COMPRESSOR = "Nén giọng"
+    const val KNOB_THRESHOLD = "Ngưỡng"
+    const val KNOB_RANGE = "Giảm"
+    const val KNOB_HOLD = "Giữ"
+    const val KNOB_RELEASE = "Nhả"
+    const val KNOB_RATIO = "Tỉ lệ"
+    const val KNOB_ATTACK = "Tấn công"
+    const val KNOB_MAKEUP = "Bù"
+    const val KNOB_MIX = "Trộn"
+    const val GATE_OPEN = "MỞ"
+    const val GATE_CLOSED = "ĐÓNG"
+
+    // Mixer
+    const val PANEL_MIXER = "Mixer"
+    const val MIX_MIC = "Mic (trim)"
+    const val MIX_VOICE = "Giọng"
+    const val MIX_SFX = "Hiệu ứng"
+    const val MIX_MASTER = "Master"
+    const val MONITOR_TITLE = "Nghe lại giọng"
+    const val MONITOR_SUBTITLE = "Tắt khi dùng loa ngoài để tránh hú"
+
+    // SFX
+    const val PANEL_SFX = "Pad hiệu ứng"
+    val SFX_NAMES = listOf("Vỗ tay", "Hoan hô", "Trống", "Snare", "Còi hơi", "Còi", "Chuông", "Laser")
+    val SFX_EMOJI = listOf("👏", "🎉", "🥁", "🪘", "📯", "🎶", "🔔", "⚡")
+
+    // Record
+    const val PANEL_RECORD = "Ghi âm"
+    const val REC_START = "Bắt đầu ghi"
+    const val REC_STOP = "Dừng ghi"
+    const val REC_FORMAT = "ĐỊNH DẠNG"
+    const val REC_NEEDS_ENGINE = "Bật engine để ghi âm"
+    const val REC_EXPORTING = "Đang xuất AAC…"
+    const val REC_SAVED = "Đã lưu bản ghi"
+    const val REC_FAILED = "Ghi âm thất bại"
+    const val SHARE = "Chia sẻ"
+    const val DISMISS = "Ẩn"
+
+    // Settings
+    const val SET_PERFORMANCE = "Hiệu năng"
+    const val SET_LOW_END_TITLE = "Chế độ máy yếu"
+    const val SET_LOW_END_SUBTITLE = "Giảm tốc độ xử lý phụ, tắt hiệu ứng đồ họa nặng và dùng buffer lớn hơn để tránh vỡ tiếng."
+    const val SET_LOG = "Nhật ký lỗi"
+    const val SET_LOG_DESC = "File log ẩn ghi sample rate, buffer, thiết bị vào/ra, xrun và trạng thái luồng Oboe."
+    const val SET_REFRESH = "Làm mới"
+    const val SET_LOG_EMPTY = "Chưa có dòng log nào."
+    const val SET_LOG_ERROR = "Không đọc được file log."
+    const val SET_EXPORT_FAILED = "Không tạo được file log. Hãy thử lại."
+    const val SET_DEVICE = "Thiết bị và ứng dụng"
+
+    fun db(value: Float): String = String.format(Locale.US, "%.0f dB", value)
+    fun dbSigned(value: Float): String = String.format(Locale.US, "%+.0f dB", value)
+    fun db1(value: Float): String = String.format(Locale.US, "%.1f dB", value)
+    fun ms(value: Float): String = String.format(Locale.US, "%.0f ms", value)
+    fun ms1(value: Float): String = String.format(Locale.US, "%.1f ms", value)
+    fun ratio(value: Float): String = String.format(Locale.US, "%.1f:1", value)
+    fun percent(value: Float): String = String.format(Locale.US, "%.0f%%", value * 100f)
+    fun clock(seconds: Float): String {
+        val total = seconds.toInt().coerceAtLeast(0)
+        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60)
+    }
+
+    fun probeOk(ms: Float): String = String.format(Locale.US, "Độ trễ vòng đo được: %.1f ms", ms)
+    fun droppedFrames(frames: Long): String = "Mất $frames frame do máy quá tải. Thử bật Chế độ máy yếu."
+    fun recordedLine(name: String, seconds: Float): String = "$name · ${clock(seconds)}"
+}

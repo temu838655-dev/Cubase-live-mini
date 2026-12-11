@@ -1,0 +1,349 @@
+package com.cubaselive.mini.audio
+
+import android.content.Context
+import android.content.Intent
+import android.os.Environment
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import com.cubaselive.mini.data.AppLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * The single owner of the native engine. Everything the UI needs to know comes out as flows
+ * ([info] at ~4 Hz, [meters] at 30 Hz, 10 Hz in Low-End Mode); everything it wants done goes in
+ * through the methods below. Parameter setters are cheap atomics on the native side and safe to
+ * call from the main thread; start / stop / recording are suspending because they do file or
+ * device I/O.
+ */
+class AudioEngineController(
+    private val context: Context,
+    private val scope: CoroutineScope,
+) {
+    private val handle: Long
+    val loadError: String?
+
+    init {
+        var h = 0L
+        var error: String? = null
+        try {
+            h = NativeBridge.nCreate()
+        } catch (t: Throwable) {
+            error = "${t.javaClass.simpleName}: ${t.message}"
+            AppLog.e("Engine", "Cannot create native engine", t)
+        }
+        handle = h
+        loadError = error
+    }
+
+    val isAvailable: Boolean get() = handle != 0L
+
+    private val lifecycleMutex = Mutex()
+    private val infoBuffer = DoubleArray(InfoIdx.COUNT)
+    private val meterBuffer = FloatArray(6)
+
+    private val _info = MutableStateFlow(EngineInfo())
+    val info: StateFlow<EngineInfo> = _info.asStateFlow()
+
+    private val _meters = MutableStateFlow(Meters())
+    val meters: StateFlow<Meters> = _meters.asStateFlow()
+
+    private val _recordOffsetMs = MutableStateFlow(0f)
+    val recordOffsetMs: StateFlow<Float> = _recordOffsetMs.asStateFlow()
+
+    private val _recordingResults = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 4)
+    val recordingResults: SharedFlow<RecordingResult> = _recordingResults.asSharedFlow()
+
+    @Volatile private var lowEnd = false
+    @Volatile private var autoOffset = true
+    private var pollJob: Job? = null
+
+    @Volatile private var pendingWav: File? = null
+    @Volatile private var pendingFormat: RecordFormat = RecordFormat.Wav16
+
+    /** True between a successful [startRecording] and the matching [stopRecording]. */
+    val isRecordingActive: Boolean get() = pendingWav != null
+
+    /** Pulls the latest native counters right away instead of waiting for the next poll tick. */
+    fun refreshInfo() {
+        if (isAvailable) readInfo()
+    }
+
+    // ---- lifecycle ----
+
+    suspend fun start(inputId: Int, outputId: Int, lowEnd: Boolean, communicationMic: Boolean): StartResult {
+        if (!isAvailable) return StartResult.Failed(-1, loadError ?: "Thư viện âm thanh không khả dụng")
+        return lifecycleMutex.withLock {
+            withContext(Dispatchers.Default) {
+                this@AudioEngineController.lowEnd = lowEnd
+                val code = NativeBridge.nStart(handle, inputId, outputId, 48_000, lowEnd, communicationMic)
+                if (code == 0) {
+                    startService()
+                    startPolling()
+                    StartResult.Ok
+                } else {
+                    val message = NativeBridge.nLastError(handle).ifBlank { "Không mở được luồng âm thanh (mã $code)" }
+                    readInfo()
+                    StartResult.Failed(code, message)
+                }
+            }
+        }
+    }
+
+    suspend fun stop() {
+        if (!isAvailable) return
+        if (pendingWav != null) stopRecording()
+        lifecycleMutex.withLock {
+            withContext(Dispatchers.Default) {
+                pollJob?.cancelAndJoin()
+                pollJob = null
+                NativeBridge.nStop(handle)
+                stopService()
+                _info.value = EngineInfo(lowEnd = lowEnd)
+                _meters.value = Meters()
+            }
+        }
+    }
+
+    /** For the notification's Stop button. */
+    fun stopAsync() {
+        scope.launch { stop() }
+    }
+
+    fun setLowEnd(on: Boolean) {
+        lowEnd = on
+        if (isAvailable) NativeBridge.nSetLowEnd(handle, on)
+    }
+
+    // ---- parameters ----
+
+    fun pushAll(gate: GateParams, compressor: CompressorParams, mixer: MixerState) {
+        setGate(gate)
+        setCompressor(compressor)
+        setMixer(mixer)
+    }
+
+    fun setGate(p: GateParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetDspEnabled(handle, DspSlot.GATE, p.enabled)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.THRESHOLD, p.thresholdDb)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.RANGE, p.rangeDb)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.ATTACK, p.attackMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.HOLD, p.holdMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.RELEASE, p.releaseMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.GATE, GateParam.HYSTERESIS, p.hysteresisDb)
+    }
+
+    fun setCompressor(p: CompressorParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetDspEnabled(handle, DspSlot.COMPRESSOR, p.enabled)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.THRESHOLD, p.thresholdDb)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.RATIO, p.ratio)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.ATTACK, p.attackMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.RELEASE, p.releaseMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.KNEE, p.kneeDb)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.MAKEUP, p.makeupDb)
+        NativeBridge.nSetDspParam(handle, DspSlot.COMPRESSOR, CompParam.MIX, p.mix)
+    }
+
+    fun setMixer(m: MixerState) {
+        if (!isAvailable) return
+        NativeBridge.nSetMixer(handle, MixerId.INPUT_GAIN_DB, m.inputGainDb)
+        NativeBridge.nSetMixer(handle, MixerId.VOICE_GAIN, m.voiceGain)
+        NativeBridge.nSetMixer(handle, MixerId.BACKING_GAIN, m.backingGain)
+        NativeBridge.nSetMixer(handle, MixerId.SFX_GAIN, m.sfxGain)
+        NativeBridge.nSetMixer(handle, MixerId.MASTER_GAIN, m.masterGain)
+        NativeBridge.nSetMixer(handle, MixerId.MONITOR_ON, if (m.monitorOn) 1f else 0f)
+    }
+
+    /** Must be called from the main thread: the native pad queue has a single producer. */
+    fun triggerSfx(slot: Int) {
+        if (isAvailable) NativeBridge.nSfxTrigger(handle, slot, 1f)
+    }
+
+    fun stopSfx() {
+        if (isAvailable) NativeBridge.nSfxStopAll(handle)
+    }
+
+    // ---- latency ----
+
+    /** Offset (ms) applied to the backing inside the recording so the vocal lines up with it. */
+    fun setRecordOffsetMs(ms: Float, manual: Boolean = true) {
+        if (manual) autoOffset = false
+        val rate = _info.value.sampleRate.takeIf { it > 0 } ?: 48_000
+        val frames = (ms.coerceAtLeast(0f) * rate / 1000f).roundToInt()
+        if (isAvailable) NativeBridge.nSetRecordOffset(handle, frames)
+        _recordOffsetMs.value = ms
+    }
+
+    /** Plays three chirps and listens for them to measure the true round-trip latency. */
+    suspend fun runLatencyProbe(): ProbeOutcome = withContext(Dispatchers.Default) {
+        if (!isAvailable || !NativeBridge.nStartProbe(handle)) return@withContext ProbeOutcome.Failure(ProbeFailure.NotRunning)
+
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (NativeBridge.nProbeState(handle) != PROBE_DONE) {
+            if (SystemClock.elapsedRealtime() > deadline) return@withContext ProbeOutcome.Failure(ProbeFailure.Timeout)
+            delay(50)
+        }
+
+        val out = FloatArray(4)
+        if (!NativeBridge.nFinishProbe(handle, out)) return@withContext ProbeOutcome.Failure(ProbeFailure.Timeout)
+        when (out[0].toInt()) {
+            0 -> {
+                autoOffset = false
+                setRecordOffsetMs(out[1], manual = false)
+                ProbeOutcome.Success(lagMs = out[1], lagFrames = out[2].roundToInt(), confidence = out[3])
+            }
+            1 -> ProbeOutcome.Failure(ProbeFailure.NoSignal)
+            2 -> ProbeOutcome.Failure(ProbeFailure.Inconsistent)
+            else -> ProbeOutcome.Failure(ProbeFailure.TooShort)
+        }
+    }
+
+    // ---- recording ----
+
+    /** Returns null on success, otherwise a message for the user. */
+    suspend fun startRecording(format: RecordFormat): String? = withContext(Dispatchers.Default) {
+        if (!isAvailable) return@withContext "Engine chưa sẵn sàng"
+        if (pendingWav != null) return@withContext "Đang ghi âm rồi"
+
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val target = if (format == RecordFormat.Aac320) {
+            File(File(context.cacheDir, "exports").apply { mkdirs() }, "Live_$stamp.wav")
+        } else {
+            File(recordingsDir(), "Live_$stamp.wav")
+        }
+        val code = NativeBridge.nRecStart(handle, target.absolutePath, format.bitsPerSample)
+        if (code == 0) {
+            pendingWav = target
+            pendingFormat = format
+            null
+        } else {
+            AppLog.e("Recorder", "nRecStart failed with code $code for ${target.absolutePath}")
+            when (code) {
+                -2 -> "Không tạo được file ghi âm trong bộ nhớ máy"
+                -1 -> "Đang ghi âm rồi"
+                -3 -> "Hãy bật engine trước khi ghi âm"
+                else -> "Không bắt đầu ghi âm được (mã $code)"
+            }
+        }
+    }
+
+    suspend fun stopRecording(): RecordingResult = withContext(Dispatchers.IO) {
+        val wav = pendingWav ?: return@withContext RecordingResult.Failed("Không có bản thu đang chạy")
+        val format = pendingFormat
+        pendingWav = null
+
+        val dropped = _info.value.recorderDropped
+        val frames = NativeBridge.nRecStop(handle)
+        val rate = _info.value.sampleRate.takeIf { it > 0 } ?: 48_000
+
+        val result: RecordingResult = if (frames <= 0L) {
+            wav.delete()
+            RecordingResult.Failed("Bản thu trống")
+        } else if (format == RecordFormat.Aac320) {
+            val m4a = File(recordingsDir(), wav.nameWithoutExtension + ".m4a")
+            val encoded = AacExporter.encodeWavToM4a(wav, m4a, 320_000)
+            wav.delete()
+            encoded.fold(
+                onSuccess = { RecordingResult.Saved(it, frames.toFloat() / rate, dropped) },
+                onFailure = {
+                    AppLog.e("Recorder", "AAC export failed", it)
+                    RecordingResult.Failed("Xuất AAC thất bại: ${it.message ?: it.javaClass.simpleName}")
+                },
+            )
+        } else {
+            RecordingResult.Saved(wav, frames.toFloat() / rate, dropped)
+        }
+        AppLog.i("Recorder", "Recording finished: $result")
+        _recordingResults.tryEmit(result)
+        result
+    }
+
+    private fun recordingsDir(): File {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: File(context.filesDir, "Music")
+        dir.mkdirs()
+        return dir
+    }
+
+    // ---- polling ----
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = scope.launch(Dispatchers.Default) {
+            var tick = 0
+            while (isActive) {
+                NativeBridge.nGetMeters(handle, meterBuffer)
+                _meters.value = Meters(
+                    inPeak = meterBuffer[0],
+                    outPeakL = meterBuffer[1],
+                    outPeakR = meterBuffer[2],
+                    compressorGrDb = meterBuffer[3],
+                    gateOpen = meterBuffer[4],
+                    limiterGrDb = meterBuffer[5],
+                )
+                val infoEvery = if (lowEnd) 3 else 8
+                if (tick % infoEvery == 0) {
+                    val info = readInfo()
+                    maybeAutoOffset(info)
+                }
+                tick++
+                delay(if (lowEnd) 100L else 33L)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun readInfo(): EngineInfo {
+        NativeBridge.nGetInfo(handle, infoBuffer)
+        val status = EngineStatus.fromNative(infoBuffer[InfoIdx.STATE].toInt())
+        val error = if (status == EngineStatus.Error) NativeBridge.nLastError(handle).ifBlank { null } else null
+        val info = EngineInfo.from(infoBuffer, error)
+        _info.value = info
+        return info
+    }
+
+    /** Until the user or the probe sets it, follow the stream-timestamp estimate. */
+    private fun maybeAutoOffset(info: EngineInfo) {
+        if (!autoOffset || info.estimatedRttMs <= 0f) return
+        if (abs(info.estimatedRttMs - _recordOffsetMs.value) > 1f) setRecordOffsetMs(info.estimatedRttMs, manual = false)
+    }
+
+    // ---- foreground service ----
+
+    private fun startService() {
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, AudioForegroundService::class.java))
+        } catch (e: Exception) {
+            AppLog.w("Engine", "Foreground service not started: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun stopService() {
+        context.stopService(Intent(context, AudioForegroundService::class.java))
+    }
+
+    private companion object {
+        const val PROBE_DONE = 2
+    }
+}
