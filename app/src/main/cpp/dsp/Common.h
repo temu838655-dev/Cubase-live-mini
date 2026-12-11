@@ -83,7 +83,7 @@ class ScopedFlushDenormals {
   ScopedFlushDenormals& operator=(const ScopedFlushDenormals&) = delete;
 
  private:
-  uint64_t saved_ = 0;
+  [[maybe_unused]] uint64_t saved_ = 0;
 };
 
 }  // namespace cl
