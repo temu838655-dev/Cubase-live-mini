@@ -59,7 +59,7 @@ PY
 # Like tap_text but scrolls the panel list until the node is on screen.
 tap_scroll() {
   local i
-  for i in 1 2 3 4 5 6 7 8; do
+  for i in $(seq 1 20); do
     tap_text "$1" "${2:-sub}" && return 0
     adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 3)) 350
     sleep 1
