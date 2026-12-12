@@ -21,11 +21,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -58,6 +62,7 @@ import com.cubaselive.mini.ui.components.PanelSwitch
 import com.cubaselive.mini.ui.components.PrimaryButton
 import com.cubaselive.mini.ui.components.ReductionMeter
 import com.cubaselive.mini.ui.components.SfxPadButton
+import com.cubaselive.mini.ui.components.SfxSlotTile
 import com.cubaselive.mini.ui.components.StatTile
 import com.cubaselive.mini.ui.components.StudioChip
 import com.cubaselive.mini.ui.components.StudioPanel
@@ -541,9 +546,31 @@ fun MixerPanel(
 // ---- sfx ----
 
 @Composable
-fun SfxPanel(onTrigger: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun SfxPanel(
+    custom: Map<Int, String>,
+    message: String?,
+    onTrigger: (Int) -> Unit,
+    onPick: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onDismissMessage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val tints = remember { listOf(Studio.Accent, Studio.Violet, Studio.Warning, Studio.Danger) }
-    StudioPanel(UiText.PANEL_SFX, modifier, accent = Studio.Warning) {
+    var editing by remember { mutableStateOf(false) }
+    var target by remember { mutableStateOf<Int?>(null) }
+
+    StudioPanel(
+        UiText.PANEL_SFX,
+        modifier,
+        accent = Studio.Warning,
+        trailing = {
+            StudioChip(
+                label = if (editing) UiText.SFX_DONE else UiText.SFX_EDIT,
+                selected = editing,
+                onClick = { editing = !editing },
+            )
+        },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (row in 0 until 2) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -559,7 +586,74 @@ fun SfxPanel(onTrigger: (Int) -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             }
+
+            Text(UiText.SFX_CUSTOM, style = Studio.Label, modifier = Modifier.padding(top = 4.dp))
+            for (row in 0 until 2) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (col in 0 until 4) {
+                        val slot = 8 + row * 4 + col
+                        val name = custom[slot]
+                        val tint = tints[col]
+                        when {
+                            name != null && !editing -> SfxPadButton(
+                                emoji = "🎵",
+                                label = name,
+                                tint = tint,
+                                onTrigger = { onTrigger(slot) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            name != null -> SfxSlotTile(
+                                symbol = "✎",
+                                label = name,
+                                tint = tint,
+                                filled = true,
+                                onClick = { target = slot },
+                                modifier = Modifier.weight(1f),
+                            )
+                            else -> SfxSlotTile(
+                                symbol = "+",
+                                label = UiText.SFX_ADD,
+                                tint = tint,
+                                onClick = { onPick(slot) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+            if (custom.isEmpty() && message == null) Text(UiText.SFX_CUSTOM_HINT, style = Studio.BodyDim)
+            if (message != null) {
+                InlineMessage(
+                    text = message,
+                    tone = Tone.Danger,
+                    actionLabel = UiText.DISMISS,
+                    onAction = onDismissMessage,
+                )
+            }
         }
+    }
+
+    target?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { target = null },
+            title = { Text(UiText.sfxPadTitle(custom[slot].orEmpty())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    target = null
+                    onPick(slot)
+                }) { Text(UiText.SFX_REPLACE) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        target = null
+                        onRemove(slot)
+                    }) { Text(UiText.SFX_REMOVE, color = Studio.Danger) }
+                    TextButton(onClick = { target = null }) { Text(UiText.SFX_CANCEL) }
+                }
+            },
+            containerColor = Studio.SurfaceHigh,
+        )
     }
 }
 

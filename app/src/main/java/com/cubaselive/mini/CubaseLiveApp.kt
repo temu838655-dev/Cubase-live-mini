@@ -6,6 +6,7 @@ import com.cubaselive.mini.audio.AudioEngineController
 import com.cubaselive.mini.audio.PlaybackCaptureHub
 import com.cubaselive.mini.data.AppLog
 import com.cubaselive.mini.data.PresetRepository
+import com.cubaselive.mini.data.SfxLibrary
 import com.cubaselive.mini.data.SettingsStore
 import com.cubaselive.mini.youtube.YoutubeSession
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,8 @@ class CubaseLiveApp : Application() {
         private set
     lateinit var youtube: YoutubeSession
         private set
+    lateinit var sfx: SfxLibrary
+        private set
 
     val capture = PlaybackCaptureHub()
 
@@ -36,6 +39,7 @@ class CubaseLiveApp : Application() {
         settings = SettingsStore(this)
         presets = PresetRepository(this)
         youtube = YoutubeSession(this)
+        sfx = SfxLibrary(this)
         devices = AudioDeviceRepository(this)
         engine = AudioEngineController(this, appScope)
         appScope.launch {

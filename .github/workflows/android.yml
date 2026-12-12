@@ -51,6 +51,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Use private release key if the repo has one
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "RELEASE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+              echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the private release key"
+          else
+            echo "No private key set: signing with the shared test key"
+          fi
+
       - name: Build debug and release APKs
         shell: bash
         run: |
@@ -97,6 +118,11 @@ jobs:
           name: CubaseLiveMini-debug
           path: apk
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: CubaseLiveMini-release
+          path: apk-release
+
       - name: Enable KVM
         shell: bash
         run: |
@@ -112,14 +138,18 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
-          script: bash scripts/ci/smoke.sh apk/app-debug.apk smoke-out
+          script: |
+            bash scripts/ci/smoke.sh apk/app-debug.apk smoke-out com.cubaselive.mini.debug
+            bash scripts/ci/smoke.sh apk-release/app-release.apk smoke-out-release com.cubaselive.mini
 
       - name: Upload smoke results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-results
-          path: smoke-out
+          path: |
+            smoke-out
+            smoke-out-release
           if-no-files-found: ignore
 
       - name: Publish screenshots to ci-smoke branch
@@ -127,10 +157,13 @@ jobs:
         shell: bash
         run: |
           set -e
-          [ -d smoke-out ] || exit 0
+          { [ -d smoke-out ] || [ -d smoke-out-release ]; } || exit 0
           rm -rf /tmp/shots && mkdir /tmp/shots
           cp smoke-out/*.png smoke-out/result.txt smoke-out/engine.log /tmp/shots/ 2>/dev/null || true
           tail -n 400 smoke-out/logcat.txt > /tmp/shots/logcat-tail.txt 2>/dev/null || true
+          mkdir -p /tmp/shots/release
+          cp smoke-out-release/*.png smoke-out-release/result.txt /tmp/shots/release/ 2>/dev/null || true
+          tail -n 400 smoke-out-release/logcat.txt > /tmp/shots/release/logcat-tail.txt 2>/dev/null || true
           cd /tmp/shots
           git init -q
           git checkout -q -b ci-smoke

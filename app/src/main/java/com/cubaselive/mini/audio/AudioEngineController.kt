@@ -231,6 +231,10 @@ class AudioEngineController(
     fun pushBacking(pcm: FloatArray, frames: Int): Int =
         if (isAvailable && _info.value.isRunning) NativeBridge.nPushBacking(handle, pcm, frames) else 0
 
+    /** Stores a decoded sound in a custom pad slot. Only works once the engine has started. */
+    fun loadSfx(slot: Int, sfx: DecodedSfx): Boolean =
+        isAvailable && NativeBridge.nSfxLoad(handle, slot, sfx.pcm, sfx.frames, sfx.channels, sfx.sampleRate)
+
     /** Whether the captured backing is mixed into the recording. */
     fun setRecordBacking(on: Boolean) {
         if (isAvailable) NativeBridge.nSetMixer(handle, MixerId.RECORD_BACKING_GAIN, if (on) 1f else 0f)

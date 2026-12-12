@@ -4,7 +4,7 @@
 set -u
 APK="${1:?apk path}"
 OUT="${2:-smoke-out}"
-PKG="com.cubaselive.mini.debug"
+PKG="${3:-com.cubaselive.mini.debug}"
 mkdir -p "$OUT"
 
 adb wait-for-device

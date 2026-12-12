@@ -217,6 +217,19 @@ object UiText {
     const val CAP_NEEDS_Q = "Thu âm thanh YouTube cần Android 10 trở lên. Auto-Tune vẫn tự dò key theo giọng hát."
     const val CAP_FAILED_TITLE = "Không thu được nhạc nền"
 
+    // Custom sound pads
+    const val SFX_CUSTOM = "Âm thanh của bạn"
+    const val SFX_EDIT = "Chỉnh pad"
+    const val SFX_DONE = "Xong"
+    const val SFX_ADD = "Thêm"
+    const val SFX_REPLACE = "Chọn file khác"
+    const val SFX_REMOVE = "Xóa khỏi pad"
+    const val SFX_CANCEL = "Hủy"
+    const val SFX_CUSTOM_HINT = "Chạm Chỉnh pad rồi chọn một file nhạc hoặc tiếng ngắn (tối đa 15 giây), ví dụ tiếng cười."
+    fun sfxImportFailed(reason: String?): String =
+        "Không nạp được file âm thanh" + if (reason.isNullOrBlank()) "." else ": $reason"
+    fun sfxPadTitle(name: String): String = "Pad \"$name\""
+
     fun db(value: Float): String = String.format(Locale.US, "%.0f dB", value)
     fun dbSigned(value: Float): String = String.format(Locale.US, "%+.0f dB", value)
     fun db1(value: Float): String = String.format(Locale.US, "%.1f dB", value)

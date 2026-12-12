@@ -1,9 +1,20 @@
 # Cubase Live Mini
 
 Studio thu âm và hát live trên Android, giao diện tối OLED, engine âm thanh C++ (Oboe) độ trễ thấp.
-Mở app, cắm tai nghe, bật engine là hát được ngay với Gate + Compressor, pad hiệu ứng và ghi âm.
+Mở app, mở YouTube ngay trong app, cắm tai nghe, bật engine và hát với Auto-Tune, dò key, hòa âm,
+EQ, reverb, pad hiệu ứng, rồi ghi âm.
 
-## Trạng thái
+## Tải và cài
+
+Mở trang **Releases** của repo trên điện thoại, tải file `CubaseLiveMini-v1.x.x.apk`, cài đặt
+(cho phép cài từ nguồn này nếu Android hỏi). Cần Android 8.0 trở lên; thu âm thanh YouTube cần Android 10 trở lên.
+
+APK ký bằng khóa thử nghiệm dùng chung nằm trong repo (`app/ci-signing.jks`), nên mọi bản đều cài đè được
+lên bản trước. Khóa này công khai: đừng dùng để phát hành rộng rãi hoặc đưa lên Google Play. Muốn dùng khóa riêng,
+thêm 4 secret vào repo: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
+`RELEASE_KEY_PASSWORD`. CI tự dùng khóa riêng khi có đủ (lần đầu đổi khóa phải gỡ app cũ rồi cài lại).
+
+## Tính năng
 
 | Hạng mục | Trạng thái |
 |---|---|
@@ -11,38 +22,58 @@ Mở app, cắm tai nghe, bật engine là hát được ngay với Gate + Compr
 | Quét và chọn mic / loa / tai nghe (dây, USB, Bluetooth SCO/BLE) | Xong |
 | Đo độ trễ vòng bằng chirp + tự bù khi ghi âm | Xong |
 | Noise Gate, Compressor, Limiter (mỗi khối bật/tắt độc lập) | Xong |
-| Mixer, pad SFX (8 âm tổng hợp sẵn), ghi WAV 16/24/32f và AAC 320 | Xong |
+| EQ 5 băng (chế độ Cơ bản: Bass / Mid / Treble, chế độ Pro: tần số, gain, Q từng băng, có đường cong) | Xong |
+| Reverb phòng thu (size, damp, mix) | Xong |
+| Auto-Tune (dò cao độ YIN, kéo về nốt gần nhất trong thang, retune speed và amount) | Xong |
+| Dò key tự động từ giọng hát và từ nhạc nền, nút +1 / −1 nửa cung và đổi thang | Xong |
+| Hòa âm 3 và 5 theo thang, mỗi bè có âm lượng riêng | Xong |
+| Preset JSON (5 preset có sẵn, lưu / xóa preset riêng, nhớ cấu hình lần trước) | Xong |
+| Trình phát YouTube nửa trên màn hình, thu nhỏ (mini), cửa sổ nhỏ (PiP) | Xong |
+| Thu âm thanh phát lại của YouTube để dò key nhạc nền và ghi vào bản thu | Xong (Android 10+) |
+| Mixer, pad SFX (8 âm tổng hợp sẵn + 8 pad nạp từ file, ví dụ tiếng cười), ghi WAV 16/24/32f và AAC 320 | Xong |
 | Chế độ máy yếu, log ẩn và nút Xuất log lỗi | Xong |
-| EQ 3–5 băng, Reverb | Chưa làm |
-| Auto-Tune, dò key, Harmony | Chưa làm |
-| Trình phát YouTube, thu âm thanh YouTube, PiP / mini mode | Chưa làm |
-| Preset JSON | Chưa làm |
 
-Xem lộ trình chi tiết trong [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Xem kiến trúc chi tiết trong [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Đã kiểm chứng gì
 
-- Test C++ chạy trên máy host (156 kiểm tra): DSP, mixer, recorder, probe độ trễ, logger.
-  Đã chạy sạch với ASan + UBSan và ThreadSanitizer.
-- `AudioEngine.cpp` và `jni_bridge.cpp` qua kiểm tra cú pháp với bản stub của Oboe.
+- Test C++ trên máy host (328 kiểm tra, gồm 156 cho engine và 172 cho khối DSP): Gate, Compressor, EQ,
+  dò cao độ, dịch cao độ, Auto-Tune, dò key, hòa âm, reverb, mixer, recorder, probe độ trễ, logger.
+  Chạy sạch với ASan + UBSan; CI chạy lại ở chế độ Release mỗi lần push.
+  Số đo: Auto-Tune kéo 450 Hz về 440,4 Hz; bè 3 và bè 5 của D4 trong C major ra F4 (349,2 Hz) và A4 (440,0 Hz);
+  cả chuỗi hiệu ứng tốn khoảng 4% thời gian của một block 192 mẫu trên máy build.
+- Build thật trên GitHub Actions: Kotlin/Compose, NDK, bản release đã nén bằng R8.
+- Chạy thử trên emulator Android 14 (cả bản debug và bản release): app mở được, bật engine, đo độ trễ,
+  YouTube tải trong khung nửa trên, chế độ mini, hộp thoại cấp quyền thu âm thanh, trạng thái "Đang nghe nhạc nền",
+  và cửa sổ PiP khi thoát app.
 
-Chưa kiểm chứng: code Kotlin/Compose và bản build Gradle chỉ được biên dịch thật khi GitHub Actions chạy,
-và âm thanh thật chưa được thử trên thiết bị. Nếu build lỗi, mở tab Actions, tải artifact
-`build-failure-logs` và gửi lại để sửa.
+## Chưa kiểm chứng (cần thử trên máy thật)
+
+- Chất lượng âm thanh thật: Auto-Tune, hòa âm và reverb nghe thế nào qua tai nghe. Bài test chỉ đo tần số và mức tín hiệu.
+- Độ trễ thật của từng máy (emulator không có đường âm thanh thật), và độ chính xác của phép đo độ trễ bằng chirp.
+- Thu âm thanh YouTube trên máy thật: Android cho phép thu âm thanh của chính app, nhưng độ trễ của đường thu khác độ trễ phát,
+  nên có thanh **Căn nhạc nền khi thu** để chỉnh tay cho giọng và nhạc khớp nhau trong file. Emulator chỉ xác nhận luồng thu chạy,
+  chưa có nhạc thật chạy qua.
+- Trang YouTube trong WebView có thể đổi giao diện hoặc hiện quảng cáo, đăng nhập, bảng đồng ý theo vùng. App không tải hay lưu
+  video; chỉ nghe lại âm thanh đang phát trong chính app. Bản thu có thể chứa nhạc nền (tắt bằng công tắc
+  "Ghi cả nhạc nền vào bản thu"), hãy tôn trọng bản quyền khi chia sẻ.
 
 ## Build
 
 GitHub Actions (`.github/workflows/android.yml`) tự chạy khi push:
 
 1. `Native engine tests`: build và chạy test C++ trên máy chủ.
-2. `Build APK`: `assembleDebug` + `assembleRelease`, tải APK ở mục Artifacts của lần chạy.
+2. `Build APK`: `assembleDebug` + `assembleRelease`.
+3. `Emulator smoke test`: cài và chạy cả hai APK trên emulator, chụp ảnh màn hình
+   (đẩy lên nhánh `ci-smoke`).
 
-APK release tạm ký bằng debug key để cài được. Cần keystore riêng trước khi đưa lên Google Play.
+Phát hành: đẩy tag dạng `v1.0.0`, workflow `.github/workflows/release.yml` build bản release và đính APK
+vào trang Releases.
 
-Build local (Android Studio hoặc dòng lệnh, cần JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1):
+Build local (cần JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1):
 
 ```bash
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
 Test engine trên máy tính:
@@ -57,10 +88,13 @@ ctest --test-dir build-native --output-on-failure
 
 1. Cấp quyền micro khi app hỏi.
 2. Chọn micro và đầu ra. Nên dùng tai nghe có dây; loa ngoài + mic máy sẽ bị hú.
-3. Bấm **BẬT ENGINE**, nói thử và chỉnh Gate / Compressor / Mixer.
-4. Bấm **Đo độ trễ** (đặt mic gần loa) để app tự bù độ trễ khi ghi âm.
-5. Máy giật hoặc vỡ tiếng: bật **Chế độ máy yếu** trong Cài đặt (app cũng tự gợi ý sau vài lần xrun).
-6. Gặp lỗi: Cài đặt → **Xuất log lỗi**, gửi file log cho nhà phát triển.
+3. Bấm **BẬT ENGINE**, nói thử và chỉnh Gate / Compressor / EQ / Reverb / Mixer. Chọn một preset có sẵn nếu muốn.
+4. Mở một bài hát trong khung YouTube. Bấm **BẬT THU NHẠC NỀN** (Android hỏi quyền một lần mỗi lần bật) để app dò key nhạc nền
+   và ghi nhạc vào bản thu. Dùng nút **Thu nhỏ** để thu gọn video, **Cửa sổ nhỏ** để giữ video khi sang app khác.
+5. Bật **Auto-Tune**, để **Theo key nhạc nền** hoặc chọn key và thang thủ công; nút +1 / −1 đổi nửa cung ngay trên màn chính.
+6. Bấm **Đo độ trễ** (đặt mic gần loa) để app tự bù độ trễ khi ghi âm.
+7. Máy giật hoặc vỡ tiếng: bật **Chế độ máy yếu** trong Cài đặt (app cũng tự gợi ý sau vài lần xrun).
+8. Gặp lỗi: Cài đặt → **Xuất log lỗi**, gửi file log cho nhà phát triển.
 
 ## Cấu trúc
 
@@ -68,9 +102,10 @@ ctest --test-dir build-native --output-on-failure
 app/src/main/
   cpp/            Engine C++ (Oboe, DSP, mixer, recorder, probe, JNI)
   java/.../mini/
-    audio/        Cầu nối JNI, controller, quét thiết bị, foreground service
-    data/         Log file, cài đặt
-    ui/           Compose: theme, components, studio, settings
+    audio/        JNI, controller, quét thiết bị, foreground service, thu âm thanh phát lại, giải mã SFX
+    data/         Log file, cài đặt, preset, thư viện SFX
+    youtube/      WebView YouTube dùng chung cho cả app
+    ui/           Compose: theme, components, studio, youtube, settings
 native-tests/     Test C++ chạy trên máy host
-docs/             Kiến trúc và lộ trình
+docs/             Kiến trúc
 ```

@@ -10,6 +10,8 @@ captures/
 *.aab
 *.keystore
 *.jks
+# Shared CI test key, deliberately public (see app/build.gradle.kts). Real release keys stay out of git.
+!app/ci-signing.jks
 
 # IDE
 .idea/

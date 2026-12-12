@@ -3,6 +3,7 @@ package com.cubaselive.mini.ui.studio
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,6 +34,8 @@ import com.cubaselive.mini.data.AppLog
 import com.cubaselive.mini.data.PresetCodec
 import com.cubaselive.mini.data.PresetInfo
 import com.cubaselive.mini.data.PresetTooNewException
+import com.cubaselive.mini.data.SfxLibrary
+import com.cubaselive.mini.ui.theme.UiText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
@@ -110,6 +114,8 @@ data class StudioUiState(
     val lowEnd: Boolean = false,
     val lowEndHintDismissed: Boolean = false,
 
+    val customSfx: Map<Int, String> = emptyMap(),
+    val sfxMessage: String? = null,
     val miniPlayer: Boolean = false,
     val recordBacking: Boolean = true,
     val autoPip: Boolean = true,
@@ -190,6 +196,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     /** The embedded YouTube player and the capture of its audio. */
     val youtube = app.youtube
+    private val sfxLibrary = app.sfx
     val capture: StateFlow<CaptureState> = app.capture.state
     val captureLevel: StateFlow<Float> = app.capture.level
 
@@ -212,6 +219,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         refreshPresets()
         viewModelScope.launch {
             engine.analysis.collect { onAnalysis(it) }
+        }
+        viewModelScope.launch {
+            sfxLibrary.names.collect { names -> _state.update { it.copy(customSfx = names) } }
+        }
+        viewModelScope.launch {
+            engine.info
+                .map { it.isRunning }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect { reloadCustomSfx() }
         }
 
         viewModelScope.launch {
@@ -620,6 +637,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Nudges how far the backing is delayed inside the recording so voice and music line up. */
     fun setRecordOffsetMs(ms: Float) {
         engine.setRecordOffsetMs(ms)
+    }
+
+    // ---- custom pads ----
+
+    /** Custom sounds can only enter the engine once it runs, so they are loaded again at every start. */
+    private suspend fun reloadCustomSfx() {
+        for (slot in SfxLibrary.CUSTOM_SLOTS) {
+            if (slot !in sfxLibrary.names.value) continue
+            val decoded = sfxLibrary.load(slot) ?: continue
+            withContext(Dispatchers.Default) { engine.loadSfx(slot, decoded) }
+        }
+    }
+
+    fun importSfx(slot: Int, uri: Uri) {
+        viewModelScope.launch {
+            sfxLibrary.import(slot, uri).fold(
+                onSuccess = { decoded ->
+                    if (_state.value.isRunning) withContext(Dispatchers.Default) { engine.loadSfx(slot, decoded) }
+                    _state.update { it.copy(sfxMessage = null) }
+                },
+                onFailure = { error ->
+                    AppLog.e("Sfx", "Import failed", error)
+                    _state.update { it.copy(sfxMessage = UiText.sfxImportFailed(error.message)) }
+                },
+            )
+        }
+    }
+
+    fun removeSfx(slot: Int) {
+        viewModelScope.launch { sfxLibrary.remove(slot) }
+    }
+
+    fun dismissSfxMessage() {
+        _state.update { it.copy(sfxMessage = null) }
     }
 
     /** Main thread only: the native pad queue has a single producer. */

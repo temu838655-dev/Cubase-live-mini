@@ -66,6 +66,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var pendingSfxSlot = -1
+
+    private val sfxPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val slot = pendingSfxSlot
+        pendingSfxSlot = -1
+        if (uri != null && slot >= 0) studioViewModel.importSfx(slot, uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         addOnPictureInPictureModeChangedListener { info -> inPip = info.isInPictureInPictureMode }
@@ -104,6 +112,11 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleCapture = { toggleCapture() },
                             onEnterPip = if (pipSupported()) ({ enterPip() }) else null,
+                            onPickSfx = { slot ->
+                                pendingSfxSlot = slot
+                                suppressPip = true
+                                sfxPicker.launch(arrayOf("audio/*"))
+                            },
                             pipMode = inPip,
                         )
                     }

@@ -3,33 +3,41 @@
 ## 1. Cấu trúc thư mục
 
 ```
-.github/workflows/android.yml     CI: test C++ + build APK
+.github/workflows/android.yml     CI: test C++, build APK, test emulator
+.github/workflows/release.yml     Tag v*: build bản release và đính APK vào GitHub Releases
 app/
   build.gradle.kts                AGP 8.9.1, Kotlin 2.1.20, Compose BOM 2025.04.01, Oboe 1.9.3 (prefab)
+  ci-signing.jks                  Khóa thử nghiệm dùng chung (công khai, xem README)
   src/main/
-    AndroidManifest.xml           Quyền, service microphone, FileProvider
+    AndroidManifest.xml           Quyền, service microphone + mediaProjection, PiP, FileProvider
     cpp/
       CMakeLists.txt, core_sources.cmake
-      dsp/        Common, SpscRing, Biquad, NoiseGate, Compressor, Limiter, DspChain, SfxBank
+      dsp/        Common, SpscRing, Biquad, NoiseGate, Compressor, Limiter, DspChain, Eq, Scale, Fft,
+                  PitchDetector, PitchShifter, Tuner, KeyEstimator, ChromaAnalyzer, Harmony, Reverb, SfxBank
       io/         WavFormat, Recorder
-      engine/     EngineCore (không phụ thuộc Oboe), AudioEngine (vỏ Oboe),
-                  LatencyProbe, EngineLogger
+      engine/     EngineCore (không phụ thuộc Oboe), AudioEngine (vỏ Oboe), LatencyProbe, EngineLogger
       jni/        jni_bridge.cpp
     java/com/cubaselive/mini/
-      CubaseLiveApp.kt            Singleton toàn app: engine, devices, settings
-      MainActivity.kt             Quyền, edge-to-edge, điều hướng Studio <-> Cài đặt
+      CubaseLiveApp.kt            Singleton toàn app: engine, devices, settings, presets, youtube, capture, sfx
+      MainActivity.kt             Quyền, edge-to-edge, điều hướng Studio <-> Cài đặt, PiP, xin quyền thu âm thanh
       audio/
         NativeBridge.kt           Khai báo external fun (JNI)
-        AudioEngineController.kt  Chủ sở hữu handle native, StateFlow info/meters
+        AudioEngineController.kt  Chủ sở hữu handle native, StateFlow info / meters / analysis
         AudioDeviceRepository.kt  Quét thiết bị, hot-plug, định tuyến Bluetooth
         AudioForegroundService.kt Giữ engine sống khi app ở nền
+        PlaybackCaptureService.kt Thu âm thanh phát lại của chính app (YouTube) -> nPushBacking
+        PlaybackCapture.kt        Trạng thái thu (CaptureState) dùng chung giữa service và giao diện
+        SfxDecoder.kt             MediaCodec: file âm thanh -> PCM float cho pad
         AacExporter.kt            WAV 16-bit -> m4a
+        RackModels.kt, EqMath.kt  Tham số EQ / Tuner / Harmony / Reverb, đường cong EQ để vẽ
         EngineModels.kt           Data class, hằng số khớp với C++
-      data/                       AppLog (chung file log với C++), SettingsStore
+      data/                       AppLog, SettingsStore, PresetCodec, FactoryPresets, PresetRepository, SfxLibrary
+      youtube/                    YoutubeSession: một WebView sống cùng process
       ui/
         theme/                    StudioTheme, UiText
         components/               Knob, LevelMeter, StudioPanel, SfxPad, Shimmer, ...
-        studio/                   StudioViewModel, StudioScreen, StudioPanels
+        studio/                   StudioViewModel, StudioScreen, StudioPanels, VoicePanels
+        youtube/                  Khung phát, thanh điều khiển, BackingPanel
         settings/                 SettingsViewModel, SettingsScreen
 native-tests/                     Test C++ trên máy host (cùng mã nguồn với app)
 ```
@@ -42,19 +50,18 @@ native-tests/                     Test C++ trên máy host (cùng mã nguồn v�
    Oboe input stream (không callback, đọc bằng read(timeout = 0))
         |
         v
- +--------------------- Oboe output callback (đồng hồ chủ) ---------------------+
- |  input gain -> Noise Gate -> Compressor -> [EQ] -> [Auto-Tune]  (insert rack)|
- |        |                                                                      |
- |        +--> voice gain --+                                                    |
- |  backing (ring) -> backing gain --+--> master gain -> Limiter -> loa/tai nghe |
- |  SFX pad -> sfx gain -------------+                                           |
- |                                                                               |
- |  Bus ghi âm (không phụ thuộc monitor/master):                                 |
- |     voice sau DSP + backing trễ recordOffset ----> ring ----> thread ghi WAV  |
- +-------------------------------------------------------------------------------+
+ +--------------------- Oboe output callback (đồng hồ chủ) -----------------------------+
+ |  input gain -> Gate -> Compressor -> EQ 5 băng -> Auto-Tune   (insert rack, DspChain)|
+ |        |                               |                                              |
+ |        |                               +-- giọng khô --> Harmony (bè 3, bè 5)         |
+ |        +--> voice + hòa âm + reverb (send/return) --> voice gain --+                  |
+ |  backing (ring) ------------------------------> backing gain ------+--> master gain  |
+ |  SFX pad -------------------------------------> sfx gain ----------+--> Limiter -> ra|
+ |                                                                                       |
+ |  Bus ghi âm (không phụ thuộc monitor/master):                                         |
+ |     giọng + hòa âm + reverb, nhạc nền trễ recordOffset, SFX ----> ring ----> WAV/AAC |
+ +---------------------------------------------------------------------------------------+
 ```
-
-Mục trong `[]` là khe đã dành trước trong `DspChain`, chưa có bộ xử lý.
 
 Quy tắc của đường thời gian thực: không cấp phát, không khóa mutex, không I/O. Mọi dữ liệu ra khỏi
 callback đi qua hàng đợi SPSC không khóa (log, ghi âm), mọi tham số vào callback là atomic
@@ -66,16 +73,45 @@ callback đi qua hàng đợi SPSC không khóa (log, ghi âm), mọi tham số 
 - Preset input thử lần lượt Unprocessed -> VoiceRecognition -> Generic
   (VoiceCommunication cho Bluetooth SCO/BLE).
 - Khi thiết bị ngắt, stream tự mở lại (tối đa 4 lần / 10 giây), sau đó báo trạng thái Error.
+- Stream output đặt `AllowedCapturePolicy::None` để tiếng monitor không bị chính bộ thu âm thanh phát lại bắt vào (tránh vòng lặp).
 
 ### Buffer thích ứng
 Bắt đầu 2 burst (4 burst ở Chế độ máy yếu). Mỗi 250 ms đọc `xrunCount`; có xrun mới thì tăng 1 burst
 (2 ở máy yếu) đến dung lượng tối đa. Lần kiểm tra đầu chỉ lấy mốc.
 
 ### Chế độ máy yếu
-Tăng buffer ban đầu, Compressor tính gain mỗi 4 mẫu thay vì mỗi mẫu, meter 10 Hz thay vì 30 Hz,
-tắt animation vô hạn (shimmer, đèn nhấp nháy, giữ đỉnh meter), nền panel phẳng.
+Tăng buffer ban đầu, Compressor tính gain mỗi 4 mẫu thay vì mỗi mẫu, bước dò cao độ 20 ms thay vì 10 ms,
+meter 10 Hz thay vì 30 Hz, tắt animation vô hạn (shimmer, đèn nhấp nháy, giữ đỉnh meter), nền panel phẳng.
 
-## 3. Bù độ trễ khi ghi âm
+## 3. Khối DSP
+
+Rack chèn (`DspChain`): `kSlotGate=0`, `kSlotCompressor=1`, `kSlotEq=2`, `kSlotTuner=3`. Mỗi khối bật/tắt
+độc lập, bộ xử lý được reset khi bật lại. Khe Tuner luôn chạy để phần phân tích (dò cao độ, dò key) không bị gián đoạn.
+
+- **EQ**: 5 băng (low shelf, 3 bell, high shelf), biquad RBJ. Tham số băng `b`: `b*3 + {0 tần số, 1 gain, 2 Q}`,
+  gain giới hạn ±18 dB. Chế độ Cơ bản chỉ là 3 slider Bass / Mid / Treble trỏ vào các băng 0 / 2 / 4.
+- **Dò cao độ**: YIN trên tín hiệu giảm mẫu x4 (~12 kHz), cửa sổ tích phân 384 mẫu, ngưỡng 0,20, nội suy parabol,
+  bước 10 ms. Ngưỡng im lặng RMS 0,002.
+- **Dịch cao độ**: đồng bộ theo chu kỳ (period-synchronous). Một đầu đọc chạy với tốc độ `ratio`, và nhảy đúng một chu kỳ
+  cao độ (lặp hoặc bỏ một chu kỳ) với crossfade ≤ 64 mẫu, nên ở ratio ≈ 1 không có méo lược (comb). Nội suy Catmull-Rom.
+- **Auto-Tune (Tuner)**: cao độ trung vị 3, nốt gần nhất trong thang với trễ 0,15 nửa cung, `shift = (đích − hiện tại) × amount`,
+  làm mượt theo retune speed (0 = tức thì). Tín hiệu đã sửa trộn qua dốc 12 ms; khi tắt sửa, đường khô không thêm độ trễ.
+  Tham số `nSetDspParam(slot 3, ...)`: 0 keyRoot, 1 thang (0 chromatic, 1 major, 2 minor), 2 retuneMs, 3 amount, 4 correct, 5 lowEnd, 6 resetKey.
+- **Dò key**: tương quan Krumhansl–Schmuckler trên histogram 12 lớp cao độ.
+  - Từ giọng: bộ nhớ 90 s, cần tối thiểu 4 s bằng chứng.
+  - Từ nhạc nền: `ChromaAnalyzer` chạy trên thread thu (trong `pushBacking`), FFT 8192 điểm cửa sổ Hann, bước 4096, chroma 80–2000 Hz;
+    bộ nhớ 45 s, cần tối thiểu 6 s.
+  - Phía Kotlin ưu tiên key nhạc nền hơn key giọng và chỉ chuyển key khi kết quả lặp lại 3 lần liên tiếp (~0,75 s).
+    Chọn key hoặc thang bằng tay sẽ tắt chế độ tự theo key.
+- **Harmony**: hai bộ dịch cao độ (+2 và +4 bậc trong thang, tính từ nốt đích của Tuner), bè 3 pan trái, bè 5 pan phải,
+  nhỏ dần khi không có giọng.
+- **Reverb**: Freeverb stereo (8 comb + 4 allpass mỗi kênh), tín hiệu vào được chuẩn hóa theo feedback để mức ra ổn định.
+  Tham số `nSetFxParam(fx 0, ...)`: enabled, size, damp, mix. Harmony dùng `fx 1`: enabled, third, fifth.
+
+JNI bổ sung: `nGetMeters` cần mảng >= 8 float (`[6]` nốt đang hát MIDI hoặc −1, `[7]` nốt đích);
+`nGetAnalysis(handle, FloatArray(10))` trả `{valid, root, minor, score, seconds}` cho giọng rồi cho nhạc nền.
+
+## 4. Bù độ trễ khi ghi âm
 
 Giọng ca đến file trễ một khoảng bằng độ trễ vòng (round trip) so với nhạc nền. Engine trì hoãn
 nhạc nền trong bus ghi âm đúng `recordOffsetFrames` để hai thứ khớp nhau trong file.
@@ -85,15 +121,50 @@ Nguồn giá trị, theo thứ tự ưu tiên:
    chuẩn hóa. Hợp lệ khi >= 2 chirp rõ và lệch nhau <= 2 ms. Cần mic nghe được loa (loa ngoài hoặc
    mic sát tai nghe).
 2. **Ước lượng** từ timestamp của stream (output + input) khi chưa đo.
-3. Người dùng chỉnh tay (đặt `recordOffsetMs`), việc này tắt chế độ tự theo ước lượng.
+3. Người dùng chỉnh tay bằng thanh **Căn nhạc nền khi thu** (0–500 ms), việc này tắt chế độ tự theo ước lượng.
 
-## 4. Luồng trạng thái phía Kotlin
+## 5. YouTube, thu âm thanh phát lại, PiP
+
+- `YoutubeSession` giữ một `WebView` (m.youtube.com) trong suốt vòng đời process, bọc `MutableContextWrapper`.
+  Giao diện chỉ gắn / gỡ view, nên video không bị tạo lại khi xoay máy hay chuyển màn.
+  Chặn các scheme không phải http(s) (link mở app YouTube), từ chối toàn màn hình của WebView (dùng PiP thay thế).
+- **Thu âm thanh**: `PlaybackCaptureService` (foreground service loại `mediaProjection`) tạo `AudioRecord` với
+  `AudioPlaybackCaptureConfiguration` lọc theo UID của chính app và usage MEDIA / GAME / UNKNOWN, đọc từng khối 10 ms,
+  đổi sang float stereo và gọi `nPushBacking`. Android bắt buộc người dùng đồng ý mỗi lần bật, cần Android 10+.
+  Thông báo trong service có nút Dừng. Khi hệ thống dừng projection (người dùng bấm dừng chia sẻ), service tự dọn.
+- **Nhạc nền khi nghe**: WebView vẫn phát ra loa / tai nghe như bình thường, nên monitor của engine để `backingGain = 0`
+  (không lưu trong preset) để khỏi nghe hai lần. Bản thu thập dùng cho dò key và bus ghi âm
+  (`RECORD_BACKING_GAIN`, công tắc "Ghi cả nhạc nền vào bản thu").
+- **Mini**: WebView giữ nguyên kích thước logic 384x216 dp và được thu nhỏ bằng `graphicsLayer` còn 128x72 dp để trang vẫn bố trí
+  như bình thường và video vẫn phát.
+- **PiP**: `supportsPictureInPicture` trên Activity. Thoát app khi engine đang chạy, khung phát đang mở và công tắc bật thì app vào PiP
+  (tỉ lệ 16:9). Trong PiP chỉ hiện WebView. Các màn hệ thống do chính app mở (quyền, chia sẻ, chọn file, hộp thoại thu âm thanh)
+  đặt cờ `suppressPip` vì Android cũng gọi `onUserLeaveHint` cho những trường hợp đó.
+- Rủi ro cần biết: điều khoản của YouTube, quảng cáo / đăng nhập trong WebView, và nhiều app khác không cho phép thu âm thanh của họ
+  (ở đây chỉ thu chính app nên không bị ảnh hưởng).
+
+## 6. Preset
+
+JSON schema v1, `PresetCodec` đọc dễ tính: giá trị được kẹp vào khoảng hợp lệ, từ chối schema mới hơn bằng `PresetTooNewException`,
+không lưu `monitorOn` và `backingGain`. 5 preset có sẵn (chỉ đọc) trong `FactoryPresets`; preset người dùng lưu thành file
+`filesDir/presets/<slug>.json`, id `user:<slug>` / `factory:<key>`. Cấu hình rack hiện tại tự lưu sau 600 ms không đổi
+(`SettingsStore.lastRack`) và được khôi phục khi mở app.
+
+## 7. Pad SFX
+
+8 âm đầu tổng hợp sẵn trong `SfxBank`. 8 pad sau (slot 8–15) nạp từ file người dùng chọn: `SfxLibrary` chép file vào bộ nhớ riêng của app,
+`SfxDecoder` giải mã bằng MediaCodec (tối đa 15 s, chuẩn hóa đỉnh về 0,9), rồi `nSfxLoad`. Engine chỉ nhận âm khi đã chạy (cần tần số lấy mẫu),
+nên các pad được nạp lại mỗi lần engine khởi động.
+
+## 8. Luồng trạng thái phía Kotlin
 
 ```
  AudioEngineController (singleton)
-   info   : StateFlow<EngineInfo>   ~4 Hz   ──┐
-   meters : StateFlow<Meters>       30 Hz  ───┤  chỉ các composable nhỏ thu thập
-   recordingResults : SharedFlow             ─┤
+   info     : StateFlow<EngineInfo>   ~4 Hz   ──┐
+   meters   : StateFlow<Meters>       30 Hz  ───┤
+   analysis : StateFlow<Analysis>     ~4 Hz  ───┤  chỉ các composable nhỏ thu thập
+   recordOffsetMs, recordingResults           ──┤
+ PlaybackCaptureHub: state, level (10 Hz)     ──┘
                                               v
  StudioViewModel ── StateFlow<StudioUiState> (bất biến, chỉ chứa thứ ít đổi) ──> StudioScreen
    state.phase = Loading | FatalError | NeedPermission | NoInput | Ready (suy ra, không lưu)
@@ -101,43 +172,25 @@ Nguồn giá trị, theo thứ tự ưu tiên:
 
 - `StudioUiState` không chứa dữ liệu tần số cao, nên kéo núm vặn chỉ làm recompose panel liên quan.
 - Màn hình có đủ bốn trạng thái: Loading (shimmer), Empty/NeedPermission (hình + nút), Error (thông
-  báo + Thử lại), Ready.
+  báo + Thử lại), Ready. Khung YouTube và panel preset cũng có shimmer, lỗi + Thử lại.
 - Giao diện không gọi JNI trực tiếp, chỉ đi qua `AudioEngineController`.
 - Log: Kotlin và C++ ghi chung `files/logs/engine.log` (xoay vòng ở ~1.5 MB). Cài đặt -> Xuất log lỗi
   gộp thông tin thiết bị + log cũ + log hiện tại thành một file để chia sẻ.
 
-## 5. Kế hoạch chưa làm
+## 9. Build, ký và phát hành
 
-### 5.1 Trình phát YouTube + lấy tiếng làm nhạc nền
-Dự kiến: WebView phát YouTube ở nửa trên màn hình. Lấy âm thanh của chính app bằng
-`AudioPlaybackCapture` (cần MediaProjection) rồi đẩy vào `nPushBacking` (JNI đã có).
+- CI `android.yml`: test C++ (cmake + ctest) -> build debug và release -> test emulator Android 14 cho cả hai APK
+  (`scripts/ci/smoke.sh`, ảnh chụp đẩy lên nhánh `ci-smoke`).
+- Release được thu nhỏ bằng R8; `proguard-rules.pro` giữ `NativeBridge` và các phương thức native cho JNI. Bản release được chạy
+  thử trên emulator trong CI để bắt lỗi do R8.
+- Ký: nếu repo có secret `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` thì dùng khóa riêng;
+  nếu không thì dùng khóa thử nghiệm dùng chung `app/ci-signing.jks` (công khai) để mọi bản có cùng chữ ký.
+- `versionCode` = số lần chạy CI, `versionName` đặt trong `app/build.gradle.kts`.
+- `release.yml`: đẩy tag `v*` để build và tạo GitHub Release có đính APK.
 
-Lưu ý trước khi làm:
-- Mặc định để `backingGain = 0` ở monitor để khỏi nghe hai lần (WebView vẫn tự phát ra loa); bản
-  capture dùng cho dò key và ghi âm.
-- Độ trễ của đường capture khác độ trễ phát gốc, cần nút chỉnh lệch thủ công cho bus ghi âm.
-- Kiểm tra điều khoản của YouTube trước khi phát hành, vì việc trích âm thanh có thể bị hạn chế.
-- `AudioPlaybackCapture` chỉ lấy được nguồn app khác cho phép, và cần Android 10+.
+## 10. Việc còn lại
 
-### 5.2 Auto-Tune, dò key, Harmony
-- Dò cao độ YIN hoặc McLeod (MPM) chạy ngay trong callback, cửa sổ ~40 ms, hop 5–10 ms.
-- Dò key: dồn histogram 12 nốt từ giọng và (sau này) nhạc nền, so với profile Krumhansl; hiển thị key
-  trên màn chính, nút +1 / -1 nửa cung đổi thang.
-- Sửa cao độ: kéo về nốt gần nhất trong thang với tốc độ retune chỉnh được; dịch cao độ bằng
-  PSOLA hoặc phase vocoder. Khe `kSlotTuner` đã dành sẵn trong `DspChain`.
-- Harmony 3/5: nhiều voice dịch cao độ theo thang, mỗi voice có âm lượng riêng.
-
-### 5.3 EQ + Reverb
-- EQ tham số 3–5 băng dùng lại `Biquad.h` (khe `kSlotEq`). Chế độ Cơ bản là vài slider, chế độ Pro
-  hiển thị tần số / Q / gain từng băng.
-- Reverb phòng thu (FDN hoặc Dattorro) đặt sau EQ, gửi/nhận mix.
-
-### 5.4 PiP / mini mode, preset JSON
-- PiP: `enterPictureInPictureMode` với giao diện thu gọn chỉ còn meter + nút Start/Stop; engine vẫn
-  chạy nhờ foreground service.
-- Preset: JSON gồm `gate`, `compressor`, `mixer`, (sau này) `eq`, `tuner`; có phiên bản schema và đọc
-  ngược các bản cũ.
-
-### 5.5 Còn thiếu ở những gì đã có
-- Bọc Kotlin cho `nPushBacking` và `nSfxLoad` (JNI đã sẵn sàng) để nạp tiếng cười và các SFX từ file.
-- Thử trên nhiều máy thật để chỉnh ngưỡng xrun, kích thước buffer, độ nhạy của phép đo độ trễ.
+- Thử trên nhiều máy thật để chỉnh ngưỡng xrun, kích thước buffer, độ nhạy phép đo độ trễ, và nghe thử chất lượng Auto-Tune / hòa âm.
+- Tắt tiếng monitor hoàn toàn khi người dùng muốn nghe nhạc nền qua engine (hiện nhạc nền luôn nghe trực tiếp từ WebView).
+- Pad "tiếng cười" có sẵn: hiện chỉ có khả năng nạp file của người dùng, chưa kèm file mẫu vì cần nguồn âm thanh được phép dùng.
+- Cửa sổ nổi trên mọi app (overlay) chưa làm; hiện dùng PiP của Android.

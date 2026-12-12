@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +98,39 @@ fun SfxPadButton(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(emoji, fontSize = 24.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = Studio.Label.copy(fontSize = 10.sp), maxLines = 1, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** A pad tile that only reacts to a normal tap: used for adding or editing a custom sound. */
+@Composable
+fun SfxSlotTile(
+    symbol: String,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier
+            .heightIn(min = 56.dp)
+            .aspectRatio(1f)
+            .clip(shape)
+            .background(tint.copy(alpha = if (filled) 0.12f else 0.04f))
+            .border(1.dp, tint.copy(alpha = if (filled) 0.4f else 0.25f), shape)
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(symbol, fontSize = 24.sp, textAlign = TextAlign.Center, color = tint)
             Spacer(Modifier.height(2.dp))
             Text(label, style = Studio.Label.copy(fontSize = 10.sp), maxLines = 1, textAlign = TextAlign.Center)
         }

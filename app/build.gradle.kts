@@ -17,7 +17,7 @@ android {
         targetSdk = 35
         // CI sets GITHUB_RUN_NUMBER so every build has a higher versionCode.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -43,6 +43,26 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            // A private key from CI secrets wins. Without one, a shared test key kept in the repo is used so
+            // every build carries the same signature and installs over the previous one. That key is public:
+            // do not publish builds signed with it to Google Play.
+            val secretPath = System.getenv("RELEASE_KEYSTORE_PATH")
+            if (!secretPath.isNullOrBlank() && file(secretPath).exists()) {
+                storeFile = file(secretPath)
+                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            } else {
+                storeFile = file("ci-signing.jks")
+                storePassword = "android"
+                keyAlias = "cubaselive-ci"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -55,9 +75,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // No private keystore in the repo: sign with the debug key so the CI APK is installable.
-            // Replace with a real signingConfig before publishing to Google Play.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -43,6 +43,7 @@ fun StudioScreen(
     onShareRecording: (File) -> Unit,
     onToggleCapture: () -> Unit,
     onEnterPip: (() -> Unit)?,
+    onPickSfx: (Int) -> Unit,
     pipMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -102,6 +103,7 @@ fun StudioScreen(
                 onShareRecording = onShareRecording,
                 onToggleCapture = onToggleCapture,
                 onEnterPip = onEnterPip,
+                onPickSfx = onPickSfx,
             )
         }
     }
@@ -114,6 +116,7 @@ private fun StudioContent(
     onShareRecording: (File) -> Unit,
     onToggleCapture: () -> Unit,
     onEnterPip: (() -> Unit)?,
+    onPickSfx: (Int) -> Unit,
 ) {
     val youtube by vm.youtube.ui.collectAsStateWithLifecycle()
     BackHandler(enabled = youtube.canGoBack && !state.miniPlayer) { vm.youtube.goBack() }
@@ -134,6 +137,7 @@ private fun StudioContent(
                 state = state,
                 onShareRecording = onShareRecording,
                 onToggleCapture = onToggleCapture,
+                onPickSfx = onPickSfx,
                 pipAvailable = onEnterPip != null,
                 modifier = Modifier.weight(1f),
             )
@@ -147,6 +151,7 @@ private fun StudioPanelList(
     state: StudioUiState,
     onShareRecording: (File) -> Unit,
     onToggleCapture: () -> Unit,
+    onPickSfx: (Int) -> Unit,
     pipAvailable: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -257,7 +262,16 @@ private fun StudioPanelList(
             item(key = "mixer") {
                 MixerPanel(mixer = state.mixer, onChange = { vm.updateMixer(it) })
             }
-            item(key = "sfx") { SfxPanel(onTrigger = { vm.triggerSfx(it) }) }
+            item(key = "sfx") {
+                SfxPanel(
+                    custom = state.customSfx,
+                    message = state.sfxMessage,
+                    onTrigger = { vm.triggerSfx(it) },
+                    onPick = onPickSfx,
+                    onRemove = { vm.removeSfx(it) },
+                    onDismissMessage = { vm.dismissSfxMessage() },
+                )
+            }
             item(key = "record") {
                 RecordPanel(
                     format = state.recordFormat,
