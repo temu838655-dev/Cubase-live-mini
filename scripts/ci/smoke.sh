@@ -112,6 +112,12 @@ for i in 1 2 3 4; do
   adb exec-out screencap -p > "$OUT/04-scroll-$i.png"
 done
 
+# Custom sound pads.
+if tap_scroll "Chỉnh pad" exact; then
+  sleep 2
+  adb exec-out screencap -p > "$OUT/04b-sfx-edit.png"
+fi
+
 # Picture-in-picture: expand the player again, then leave the app with the engine running.
 scroll_top
 tap_text "Mở rộng" exact
