@@ -1,0 +1,18 @@
+2026-12-12 14:43:16.157 [I][Log] ==== log opened ====
+2026-12-12 14:43:16.157 [I][App] ==== com.cubaselive.mini.debug 1.0.0-debug (12) ====
+2026-12-12 14:43:16.243 [I][Device] Thiết bị: Google sdk_gphone64_x86_64 (emu64xa) Android: 14 (API 34) ABI: x86_64, arm64-v8a Native sample rate: 48000 Native frames/buffer: 1088 Feature low_latency: false Feature audio.pro: false App: 1.0.0-debug (12)
+2026-12-12 14:43:16.960 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:43:18.447 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:43:20.379 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:43:45.868 [I][Engine] Start: inputDevice=8 outputDevice=2 sampleRate=48000 lowEnd=0 commMic=0
+2026-12-12 14:43:46.157 [I][Engine] Output: api=AAudio device=2 rate=48000 channels=2 burst=960 buffer=1920 capacity=4360 sharing=shared perf=None
+2026-12-12 14:43:46.157 [I][Engine] Input:  api=AAudio device=8 rate=48000 channels=1 burst=768 buffer=2304 capacity=2304 sharing=shared perf=None preset=Unprocessed
+2026-12-12 14:43:46.175 [I][Studio] Engine started: in=Mic điện thoại out=Loa ngoài
+2026-12-12 14:43:46.266 [W][Audio] Mic underrun (read returned fewer frames): total=1
+2026-12-12 14:44:00.147 [W][Audio] Audio callback used 209.9% of its period
+2026-12-12 14:44:12.916 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:44:13.168 [I][Capture] Playback capture started at 48000 Hz
+2026-12-12 14:44:13.280 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:44:13.287 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-12 14:44:17.156 [W][Audio] Backing underrun: total=1
+2026-12-12 14:44:27.764 [I][Probe] Round-trip probe: status=1 lag=0.00 ms (0 frames) confidence=0.00
