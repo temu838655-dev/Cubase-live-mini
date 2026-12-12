@@ -122,6 +122,7 @@ adb exec-out screencap -p > "$OUT/07-pip.png"
 adb shell dumpsys activity activities 2>/dev/null | grep -iE "pip|PictureInPicture" | head -20 > "$OUT/pip-dump.txt"
 
 adb logcat -d > "$OUT/logcat.txt"
+adb shell am force-stop "$PKG"
 adb shell run-as "$PKG" cat files/logs/engine.log > "$OUT/engine.log" 2>/dev/null || true
 
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then

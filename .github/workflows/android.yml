@@ -140,6 +140,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
           script: |
             bash scripts/ci/smoke.sh apk/app-debug.apk smoke-out com.cubaselive.mini.debug
+            adb uninstall com.cubaselive.mini.debug
             bash scripts/ci/smoke.sh apk-release/app-release.apk smoke-out-release com.cubaselive.mini
 
       - name: Upload smoke results
