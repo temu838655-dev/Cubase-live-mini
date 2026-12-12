@@ -6,8 +6,11 @@ EQ, reverb, pad hiệu ứng, rồi ghi âm.
 
 ## Tải và cài
 
-Mở trang **Releases** của repo trên điện thoại, tải file `CubaseLiveMini-v1.x.x.apk`, cài đặt
-(cho phép cài từ nguồn này nếu Android hỏi). Cần Android 8.0 trở lên; thu âm thanh YouTube cần Android 10 trở lên.
+Bản build mới nhất: mở tab **Actions** của repo, chọn lần chạy `Android CI` mới nhất đã xanh, kéo xuống mục **Artifacts**
+và tải `CubaseLiveMini-release` (file zip chứa `app-release.apk`; giải nén bằng app Files của Android rồi cài đặt).
+Cần đăng nhập GitHub để tải artifact. Cần Android 8.0 trở lên; thu âm thanh YouTube cần Android 10 trở lên.
+
+Khi có bản Release (xem mục Build), file APK nằm sẵn ở trang **Releases**, tải thẳng không cần giải nén.
 
 APK ký bằng khóa thử nghiệm dùng chung nằm trong repo (`app/ci-signing.jks`), nên mọi bản đều cài đè được
 lên bản trước. Khóa này công khai: đừng dùng để phát hành rộng rãi hoặc đưa lên Google Play. Muốn dùng khóa riêng,
