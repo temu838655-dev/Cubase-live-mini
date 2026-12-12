@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.cubaselive.mini.CubaseLiveApp
 import com.cubaselive.mini.audio.Analysis
 import com.cubaselive.mini.audio.AudioDeviceItem
+import com.cubaselive.mini.audio.CaptureState
 import com.cubaselive.mini.audio.CompressorParams
 import com.cubaselive.mini.audio.DeviceScan
 import com.cubaselive.mini.audio.EngineInfo
@@ -109,6 +110,10 @@ data class StudioUiState(
     val lowEnd: Boolean = false,
     val lowEndHintDismissed: Boolean = false,
 
+    val miniPlayer: Boolean = false,
+    val recordBacking: Boolean = true,
+    val autoPip: Boolean = true,
+
     val recordFormat: RecordFormat = RecordFormat.Wav16,
     val recordBusy: Boolean = false,
     val exporting: Boolean = false,
@@ -181,6 +186,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val info: StateFlow<EngineInfo> = engine.info
     val meters: StateFlow<Meters> = engine.meters
     val analysis: StateFlow<Analysis> = engine.analysis
+    val recordOffsetMs: StateFlow<Float> = engine.recordOffsetMs
+
+    /** The embedded YouTube player and the capture of its audio. */
+    val youtube = app.youtube
+    val capture: StateFlow<CaptureState> = app.capture.state
+    val captureLevel: StateFlow<Float> = app.capture.level
 
     private val rescanRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var engineJob: Job? = null
@@ -196,6 +207,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         engine.pushAll(rackOf(_state.value))
+        engine.setRecordBacking(_state.value.recordBacking)
         refreshPermissions()
         refreshPresets()
         viewModelScope.launch {
@@ -579,9 +591,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             engineLoadError = engine.loadError,
             lowEnd = settings.lowEndMode,
             recordFormat = settings.recordFormat,
+            miniPlayer = settings.miniPlayer,
+            recordBacking = settings.recordBacking,
+            autoPip = settings.autoPip,
         )
         val saved = settings.lastRack?.let { PresetCodec.decodeRack(it, RackState()) } ?: return base
         return base.withRack(saved)
+    }
+
+    // ---- player and backing ----
+
+    fun setMiniPlayer(on: Boolean) {
+        settings.miniPlayer = on
+        _state.update { it.copy(miniPlayer = on) }
+    }
+
+    fun setRecordBacking(on: Boolean) {
+        settings.recordBacking = on
+        engine.setRecordBacking(on)
+        _state.update { it.copy(recordBacking = on) }
+    }
+
+    fun setAutoPip(on: Boolean) {
+        settings.autoPip = on
+        _state.update { it.copy(autoPip = on) }
+    }
+
+    /** Nudges how far the backing is delayed inside the recording so voice and music line up. */
+    fun setRecordOffsetMs(ms: Float) {
+        engine.setRecordOffsetMs(ms)
     }
 
     /** Main thread only: the native pad queue has a single producer. */

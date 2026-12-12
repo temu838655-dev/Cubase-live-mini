@@ -113,7 +113,6 @@ object PresetCodec {
         put("mixer", JSONObject().apply {
             put("inputGainDb", r.mixer.inputGainDb.toDouble())
             put("voiceGain", r.mixer.voiceGain.toDouble())
-            put("backingGain", r.mixer.backingGain.toDouble())
             put("sfxGain", r.mixer.sfxGain.toDouble())
             put("masterGain", r.mixer.masterGain.toDouble())
         })
@@ -202,7 +201,6 @@ object PresetCodec {
             d.copy(
                 inputGainDb = m.f("inputGainDb", d.inputGainDb, -24f, 24f),
                 voiceGain = m.f("voiceGain", d.voiceGain, 0f, 2f),
-                backingGain = m.f("backingGain", d.backingGain, 0f, 2f),
                 sfxGain = m.f("sfxGain", d.sfxGain, 0f, 2f),
                 masterGain = m.f("masterGain", d.masterGain, 0f, 2f),
             )

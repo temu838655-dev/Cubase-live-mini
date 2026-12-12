@@ -31,7 +31,24 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_RACK, null)
         set(value) = prefs.edit().putString(KEY_RACK, value).apply()
 
+    var miniPlayer: Boolean
+        get() = prefs.getBoolean(KEY_MINI, false)
+        set(value) = prefs.edit().putBoolean(KEY_MINI, value).apply()
+
+    /** Whether the captured YouTube audio is mixed into the recording. */
+    var recordBacking: Boolean
+        get() = prefs.getBoolean(KEY_REC_BACKING, true)
+        set(value) = prefs.edit().putBoolean(KEY_REC_BACKING, value).apply()
+
+    /** Switch to picture-in-picture when the user leaves the app while singing. */
+    var autoPip: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PIP, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PIP, value).apply()
+
     private companion object {
+        const val KEY_MINI = "mini_player"
+        const val KEY_REC_BACKING = "record_backing"
+        const val KEY_AUTO_PIP = "auto_pip"
         const val KEY_LOW_END = "low_end"
         const val KEY_FORMAT = "record_format"
         const val KEY_RACK = "last_rack"

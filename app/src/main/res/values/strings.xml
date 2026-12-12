@@ -6,4 +6,8 @@
     <string name="notif_title">Cubase Live Mini đang chạy</string>
     <string name="notif_text">Engine âm thanh độ trễ thấp đang hoạt động</string>
     <string name="notif_action_stop">Dừng</string>
+    <string name="notif_capture_channel_name">Thu âm thanh YouTube</string>
+    <string name="notif_capture_channel_desc">Cho phép app nghe nhạc nền đang phát để dò key và ghi vào bản thu</string>
+    <string name="notif_capture_title">Đang thu âm thanh nhạc nền</string>
+    <string name="notif_capture_text">Chỉ âm thanh phát từ chính Cubase Live Mini được xử lý trên máy</string>
 </resources>

@@ -129,7 +129,8 @@ data class CompressorParams(
 data class MixerState(
     val inputGainDb: Float = 0f,
     val voiceGain: Float = 1f,
-    val backingGain: Float = 1f,
+    /** Monitor level of the captured backing. The player already plays it, so the default is silent. */
+    val backingGain: Float = 0f,
     val sfxGain: Float = 0.8f,
     val masterGain: Float = 1f,
     val monitorOn: Boolean = true,

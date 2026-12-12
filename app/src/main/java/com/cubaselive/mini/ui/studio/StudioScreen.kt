@@ -1,12 +1,15 @@
 package com.cubaselive.mini.ui.studio
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -20,11 +23,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cubaselive.mini.audio.EngineStatus
+import com.cubaselive.mini.audio.PlaybackCaptureService
 import com.cubaselive.mini.ui.components.Glyph
 import com.cubaselive.mini.ui.components.StatePlaceholder
 import com.cubaselive.mini.ui.components.StudioSkeleton
 import com.cubaselive.mini.ui.theme.Studio
 import com.cubaselive.mini.ui.theme.UiText
+import com.cubaselive.mini.ui.youtube.BackingPanel
+import com.cubaselive.mini.ui.youtube.YoutubePipPlayer
+import com.cubaselive.mini.ui.youtube.YoutubePlayerSection
 import java.io.File
 
 @Composable
@@ -34,6 +41,9 @@ fun StudioScreen(
     onOpenAppSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onShareRecording: (File) -> Unit,
+    onToggleCapture: () -> Unit,
+    onEnterPip: (() -> Unit)?,
+    pipMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -44,6 +54,11 @@ fun StudioScreen(
     DisposableEffect(keepAwake) {
         view.keepScreenOn = keepAwake
         onDispose { view.keepScreenOn = false }
+    }
+
+    if (pipMode) {
+        YoutubePipPlayer(vm.youtube, modifier)
+        return
     }
 
     Column(
@@ -81,7 +96,13 @@ fun StudioScreen(
                 onAction = { vm.rescan() },
             )
 
-            StudioPhase.Ready -> StudioContent(vm = vm, state = state, onShareRecording = onShareRecording)
+            StudioPhase.Ready -> StudioContent(
+                vm = vm,
+                state = state,
+                onShareRecording = onShareRecording,
+                onToggleCapture = onToggleCapture,
+                onEnterPip = onEnterPip,
+            )
         }
     }
 }
@@ -91,8 +112,46 @@ private fun StudioContent(
     vm: StudioViewModel,
     state: StudioUiState,
     onShareRecording: (File) -> Unit,
+    onToggleCapture: () -> Unit,
+    onEnterPip: (() -> Unit)?,
 ) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    val youtube by vm.youtube.ui.collectAsStateWithLifecycle()
+    BackHandler(enabled = youtube.canGoBack && !state.miniPlayer) { vm.youtube.goBack() }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val playerHeight = (maxHeight * 0.4f).coerceIn(150.dp, 360.dp)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            YoutubePlayerSection(
+                session = vm.youtube,
+                mini = state.miniPlayer,
+                playerHeight = playerHeight,
+                onToggleMini = { vm.setMiniPlayer(!state.miniPlayer) },
+                onPip = onEnterPip,
+                modifier = Modifier.widthIn(max = 640.dp),
+            )
+            StudioPanelList(
+                vm = vm,
+                state = state,
+                onShareRecording = onShareRecording,
+                onToggleCapture = onToggleCapture,
+                pipAvailable = onEnterPip != null,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioPanelList(
+    vm: StudioViewModel,
+    state: StudioUiState,
+    onShareRecording: (File) -> Unit,
+    onToggleCapture: () -> Unit,
+    pipAvailable: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val captureState by vm.capture.collectAsStateWithLifecycle()
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 640.dp)
@@ -130,6 +189,22 @@ private fun StudioContent(
                     onProbe = { vm.runProbe() },
                     onEnableLowEnd = { vm.setLowEnd(true) },
                     onDismissLowEnd = { vm.dismissLowEndHint() },
+                )
+            }
+            item(key = "backing") {
+                BackingPanel(
+                    captureState = captureState,
+                    captureSupported = PlaybackCaptureService.isSupported,
+                    level = vm.captureLevel,
+                    recordOffset = vm.recordOffsetMs,
+                    engineRunning = state.isRunning,
+                    recordBacking = state.recordBacking,
+                    autoPip = state.autoPip,
+                    pipAvailable = pipAvailable,
+                    onToggleCapture = onToggleCapture,
+                    onRecordBacking = { vm.setRecordBacking(it) },
+                    onAutoPip = { vm.setAutoPip(it) },
+                    onOffset = { vm.setRecordOffsetMs(it) },
                 )
             }
             item(key = "meters") { MetersPanel(vm.meters) }

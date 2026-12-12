@@ -146,6 +146,7 @@ int AudioEngine::startLocked(const EngineConfig& cfg) {
       ->setChannelConversionAllowed(true)
       ->setUsage(cfg.inputIsCommunication ? oboe::Usage::VoiceCommunication : oboe::Usage::Media)
       ->setContentType(cfg.inputIsCommunication ? oboe::ContentType::Speech : oboe::ContentType::Music)
+      ->setAllowedCapturePolicy(oboe::AllowedCapturePolicy::None)
       ->setDeviceId(cfg.outputDeviceId)
       ->setDataCallback(callbacks_)
       ->setErrorCallback(callbacks_);

@@ -227,6 +227,18 @@ class AudioEngineController(
         NativeBridge.nSetMixer(handle, MixerId.MONITOR_ON, if (m.monitorOn) 1f else 0f)
     }
 
+    /** Feeds captured backing audio (interleaved stereo float at the engine rate). Called from the capture thread. */
+    fun pushBacking(pcm: FloatArray, frames: Int): Int =
+        if (isAvailable && _info.value.isRunning) NativeBridge.nPushBacking(handle, pcm, frames) else 0
+
+    /** Whether the captured backing is mixed into the recording. */
+    fun setRecordBacking(on: Boolean) {
+        if (isAvailable) NativeBridge.nSetMixer(handle, MixerId.RECORD_BACKING_GAIN, if (on) 1f else 0f)
+    }
+
+    /** Sample rate the engine runs at, or 48 kHz before it has started. */
+    val sampleRate: Int get() = _info.value.sampleRate.takeIf { it > 0 } ?: 48_000
+
     /** Must be called from the main thread: the native pad queue has a single producer. */
     fun triggerSfx(slot: Int) {
         if (isAvailable) NativeBridge.nSfxTrigger(handle, slot, 1f)

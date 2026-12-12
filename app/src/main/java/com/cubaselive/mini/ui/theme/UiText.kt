@@ -188,6 +188,35 @@ object UiText {
     fun presetLoaded(name: String) = "Đã áp dụng \"$name\""
     fun presetDeleted(name: String) = "Đã xóa \"$name\""
 
+    // YouTube player and backing capture
+    const val PANEL_BACKING = "Nhạc nền YouTube"
+    const val YT_BACK = "Quay lại"
+    const val YT_HOME = "Trang chủ"
+    const val YT_RELOAD = "Tải lại"
+    const val YT_PASTE = "Dán link"
+    const val YT_MINI = "Thu nhỏ"
+    const val YT_EXPAND = "Mở rộng"
+    const val YT_PIP = "Cửa sổ nhỏ"
+    const val YT_PASTE_INVALID = "Nội dung đã sao chép không phải link YouTube."
+    const val YT_ERROR_TITLE = "Không tải được YouTube"
+    const val YT_MINI_HINT = "Chạm vào video để mở rộng. Nhạc vẫn phát bình thường."
+    const val CAP_START = "BẬT THU NHẠC NỀN"
+    const val CAP_STOP = "TẮT THU NHẠC NỀN"
+    const val CAP_IDLE = "Chưa nghe nhạc nền"
+    const val CAP_STARTING = "Đang xin quyền thu âm thanh"
+    const val CAP_ACTIVE = "Đang nghe nhạc nền"
+    const val CAP_NEEDS_ENGINE = "Hãy bật Engine để nhạc nền vào mixer và bản thu."
+    const val CAP_LEVEL = "Nhạc nền"
+    const val CAP_OFFSET = "Căn nhạc nền khi thu"
+    const val CAP_OFFSET_HINT = "Nếu bản thu bị lệch giữa giọng và nhạc, kéo thanh này rồi nghe lại."
+    const val CAP_REC_TITLE = "Ghi cả nhạc nền vào bản thu"
+    const val CAP_REC_SUB = "Tắt nếu chỉ muốn thu riêng giọng hát"
+    const val CAP_PIP_TITLE = "Tự mở cửa sổ nhỏ khi thoát app"
+    const val CAP_PIP_SUB = "Giữ video phát khi bạn chuyển sang app khác lúc đang hát"
+    const val CAP_HINT = "Nhạc vẫn phát ra loa hoặc tai nghe như bình thường, app chỉ nghe lại để dò key và ghi vào bản thu. Nên dùng tai nghe để micro không thu lại tiếng nhạc."
+    const val CAP_NEEDS_Q = "Thu âm thanh YouTube cần Android 10 trở lên. Auto-Tune vẫn tự dò key theo giọng hát."
+    const val CAP_FAILED_TITLE = "Không thu được nhạc nền"
+
     fun db(value: Float): String = String.format(Locale.US, "%.0f dB", value)
     fun dbSigned(value: Float): String = String.format(Locale.US, "%+.0f dB", value)
     fun db1(value: Float): String = String.format(Locale.US, "%.1f dB", value)
