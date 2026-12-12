@@ -21,5 +21,11 @@ target_include_directories(core_tests PRIVATE ${CL_CORE_DIR})
 target_compile_options(core_tests PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(core_tests PRIVATE Threads::Threads)
 
+add_executable(dsp_tests test_dsp.cpp ${CL_CORE_SOURCES})
+target_include_directories(dsp_tests PRIVATE ${CL_CORE_DIR})
+target_compile_options(dsp_tests PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(dsp_tests PRIVATE Threads::Threads)
+
 enable_testing()
 add_test(NAME core_tests COMMAND core_tests)
+add_test(NAME dsp_tests COMMAND dsp_tests)

@@ -133,11 +133,51 @@ private fun StudioContent(
                 )
             }
             item(key = "meters") { MetersPanel(vm.meters) }
+            item(key = "presets") {
+                PresetPanel(
+                    presets = state.presets,
+                    loaded = state.presetsLoaded,
+                    activeId = state.activePresetId,
+                    notice = state.presetNotice,
+                    onApply = { vm.applyPreset(it) },
+                    onSave = { vm.savePreset(it) },
+                    onDelete = { vm.deletePreset(it) },
+                    onDismissNotice = { vm.dismissPresetNotice() },
+                )
+            }
+            item(key = "autotune") {
+                AutoTunePanel(
+                    tuner = state.tuner,
+                    followKey = state.followKey,
+                    keyShift = state.keyShift,
+                    meters = vm.meters,
+                    analysis = vm.analysis,
+                    onTuner = { vm.updateTuner(it) },
+                    onTranspose = { vm.transposeKey(it) },
+                    onScale = { vm.setScale(it) },
+                    onFollow = { vm.setFollowKey(it) },
+                    onResetKey = { vm.resetKeyDetection() },
+                )
+            }
+            item(key = "harmony") {
+                HarmonyPanel(harmony = state.harmony, onChange = { vm.updateHarmony(it) })
+            }
             item(key = "gate") {
                 GatePanel(gate = state.gate, onChange = { vm.updateGate(it) }, meters = vm.meters)
             }
             item(key = "compressor") {
                 CompressorPanel(compressor = state.compressor, onChange = { vm.updateCompressor(it) })
+            }
+            item(key = "eq") {
+                EqPanel(
+                    eq = state.eq,
+                    selectedBand = state.eqBand,
+                    onChange = { vm.updateEq(it) },
+                    onSelectBand = { vm.selectEqBand(it) },
+                )
+            }
+            item(key = "reverb") {
+                ReverbPanel(reverb = state.reverb, onChange = { vm.updateReverb(it) })
             }
             item(key = "mixer") {
                 MixerPanel(mixer = state.mixer, onChange = { vm.updateMixer(it) })

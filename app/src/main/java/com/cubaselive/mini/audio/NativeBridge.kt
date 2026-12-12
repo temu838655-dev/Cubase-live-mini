@@ -30,11 +30,13 @@ object NativeBridge {
     external fun nLastError(handle: Long): String
     external fun nGetInfo(handle: Long, out: DoubleArray)
     external fun nGetMeters(handle: Long, out: FloatArray)
+    external fun nGetAnalysis(handle: Long, out: FloatArray)
 
     // Parameters
     external fun nSetMixer(handle: Long, id: Int, value: Float)
     external fun nSetDspEnabled(handle: Long, slot: Int, enabled: Boolean)
     external fun nSetDspParam(handle: Long, slot: Int, param: Int, value: Float)
+    external fun nSetFxParam(handle: Long, fx: Int, param: Int, value: Float)
     external fun nSetLowEnd(handle: Long, on: Boolean)
 
     // Round-trip latency probe

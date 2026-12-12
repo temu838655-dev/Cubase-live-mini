@@ -30,6 +30,34 @@ class Biquad {
     set(alpha, 0.0f, -alpha, 1.0f + alpha, -2.0f * cw, 1.0f - alpha);
   }
 
+  /** Parametric bell. gainDb > 0 boosts, < 0 cuts. */
+  void setPeaking(float fc, float q, float gainDb, float sampleRate) {
+    float cw, alpha;
+    prep(fc, q, sampleRate, &cw, &alpha);
+    const float a = std::pow(10.0f, gainDb / 40.0f);
+    set(1.0f + alpha * a, -2.0f * cw, 1.0f - alpha * a, 1.0f + alpha / a, -2.0f * cw, 1.0f - alpha / a);
+  }
+
+  void setLowShelf(float fc, float q, float gainDb, float sampleRate) {
+    float cw, alpha;
+    prep(fc, q, sampleRate, &cw, &alpha);
+    const float a = std::pow(10.0f, gainDb / 40.0f);
+    const float beta = 2.0f * std::sqrt(a) * alpha;
+    set(a * ((a + 1.0f) - (a - 1.0f) * cw + beta), 2.0f * a * ((a - 1.0f) - (a + 1.0f) * cw),
+        a * ((a + 1.0f) - (a - 1.0f) * cw - beta), (a + 1.0f) + (a - 1.0f) * cw + beta,
+        -2.0f * ((a - 1.0f) + (a + 1.0f) * cw), (a + 1.0f) + (a - 1.0f) * cw - beta);
+  }
+
+  void setHighShelf(float fc, float q, float gainDb, float sampleRate) {
+    float cw, alpha;
+    prep(fc, q, sampleRate, &cw, &alpha);
+    const float a = std::pow(10.0f, gainDb / 40.0f);
+    const float beta = 2.0f * std::sqrt(a) * alpha;
+    set(a * ((a + 1.0f) + (a - 1.0f) * cw + beta), -2.0f * a * ((a - 1.0f) + (a + 1.0f) * cw),
+        a * ((a + 1.0f) + (a - 1.0f) * cw - beta), (a + 1.0f) - (a - 1.0f) * cw + beta,
+        2.0f * ((a - 1.0f) - (a + 1.0f) * cw), (a + 1.0f) - (a - 1.0f) * cw - beta);
+  }
+
   float process(float x) {
     const float y = b0_ * x + z1_;
     z1_ = b1_ * x - a1_ * y + z2_;

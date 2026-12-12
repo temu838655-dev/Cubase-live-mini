@@ -122,6 +122,72 @@ object UiText {
     const val SET_EXPORT_FAILED = "Không tạo được file log. Hãy thử lại."
     const val SET_DEVICE = "Thiết bị và ứng dụng"
 
+    // Auto-Tune and key
+    const val PANEL_AUTOTUNE = "Auto-Tune & Key"
+    const val AT_NO_PITCH = "—"
+    const val KEY_LABEL = "KEY"
+    const val KEY_DOWN_DESC = "Hạ key nửa cung"
+    const val KEY_UP_DESC = "Tăng key nửa cung"
+    const val KEY_FOLLOW_TITLE = "Tự dò key"
+    const val KEY_FOLLOW_SUBTITLE = "Theo nhạc nền; nếu chưa có thì theo giọng hát"
+    const val KEY_FROM_BACKING = "Nhạc nền"
+    const val KEY_FROM_VOICE = "Giọng hát"
+    const val KEY_LISTENING = "đang nghe…"
+    const val KEY_RESET = "Dò lại"
+    const val KNOB_RETUNE = "Tốc độ"
+    const val KNOB_AMOUNT = "Mức độ"
+    const val RETUNE_INSTANT = "Tức thì"
+    const val AT_LATENCY_NOTE = "Auto-Tune thêm vài ms trễ cho giọng bạn nghe lại; bản thu vẫn khớp nhạc."
+
+    // Harmony
+    const val PANEL_HARMONY = "Hòa âm"
+    const val HARMONY_THIRD = "Bè quãng 3"
+    const val HARMONY_FIFTH = "Bè quãng 5"
+    const val HARMONY_HINT = "Hát một nốt, app tự thêm bè quãng 3 và 5 theo key đang chọn."
+
+    // EQ
+    const val PANEL_EQ = "EQ giọng"
+    const val EQ_BASIC = "Cơ bản"
+    const val EQ_PRO = "Chuyên sâu"
+    const val EQ_BASS = "Trầm"
+    const val EQ_MID = "Giữa"
+    const val EQ_TREBLE = "Cao"
+    const val KNOB_FREQ = "Tần số"
+    const val KNOB_GAIN = "Mức"
+    const val KNOB_Q = "Q"
+
+    // Reverb
+    const val PANEL_REVERB = "Reverb phòng thu"
+    const val KNOB_SIZE = "Phòng"
+    const val KNOB_DAMP = "Dịu"
+
+    // Presets
+    const val PANEL_PRESETS = "Preset"
+    const val PRESET_SAVE = "Lưu"
+    const val PRESET_SAVE_TITLE = "Lưu cài đặt hiện tại"
+    const val PRESET_NAME_LABEL = "Tên preset"
+    const val PRESET_CONFIRM = "Lưu"
+    const val PRESET_CANCEL = "Hủy"
+    const val PRESET_DELETE = "Xóa"
+    const val PRESET_LOADING = "Đang tải preset"
+    const val PRESET_EMPTY_TITLE = "Chưa có preset của bạn"
+    const val PRESET_EMPTY_BODY = "Chỉnh giọng theo ý rồi bấm Lưu để dùng lại lần sau."
+    const val PRESET_YOURS = "CỦA BẠN"
+    const val PRESET_BUILT_IN = "CÓ SẴN"
+    const val PRESET_SAVE_FAILED = "Không lưu được preset. Hãy thử tên khác."
+    const val PRESET_LOAD_FAILED = "Không đọc được preset này."
+    const val PRESET_TOO_NEW = "Preset này tạo bởi phiên bản app mới hơn nên chưa mở được."
+
+    fun hz(value: Float): String =
+        if (value >= 1000f) String.format(Locale.US, "%.1f kHz", value / 1000f) else String.format(Locale.US, "%.0f Hz", value)
+    fun q(value: Float): String = String.format(Locale.US, "%.2f", value)
+    fun keyShift(shift: Int): String = if (shift == 0) "" else String.format(Locale.US, "%+d nửa cung", shift)
+    fun cents(value: Int): String = String.format(Locale.US, "%+d cent", value)
+    fun confidence(score: Float): String = String.format(Locale.US, "%.0f%%", (score.coerceIn(0f, 1f)) * 100f)
+    fun presetSaved(name: String) = "Đã lưu \"$name\""
+    fun presetLoaded(name: String) = "Đã áp dụng \"$name\""
+    fun presetDeleted(name: String) = "Đã xóa \"$name\""
+
     fun db(value: Float): String = String.format(Locale.US, "%.0f dB", value)
     fun dbSigned(value: Float): String = String.format(Locale.US, "%+.0f dB", value)
     fun db1(value: Float): String = String.format(Locale.US, "%.1f dB", value)

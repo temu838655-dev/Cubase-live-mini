@@ -5,13 +5,18 @@
 #include <memory>
 #include <vector>
 
+#include "dsp/ChromaAnalyzer.h"
 #include "dsp/Common.h"
 #include "dsp/Compressor.h"
 #include "dsp/DspChain.h"
+#include "dsp/Eq.h"
+#include "dsp/Harmony.h"
 #include "dsp/Limiter.h"
 #include "dsp/NoiseGate.h"
+#include "dsp/Reverb.h"
 #include "dsp/SfxBank.h"
 #include "dsp/SpscRing.h"
+#include "dsp/Tuner.h"
 #include "engine/LatencyProbe.h"
 #include "io/Recorder.h"
 
@@ -20,10 +25,11 @@ namespace cl {
 /**
  * Everything that happens to a block of audio, with no dependency on Oboe or Android:
  *
- *   mic (mono) -> input gain -> [Gate -> Compressor -> (EQ) -> (Tuner)] -> voice
+ *   mic (mono) -> input gain -> [Gate -> Compressor -> EQ -> Tuner/Auto-Tune] -> voice
+ *   voice bus = voice + harmony (3rd, 5th) + reverb
  *   backing (stereo, pushed from the YouTube capture) + SFX pads
  *   monitor mix -> master -> limiter -> output (stereo)
- *   record mix  (voice + backing delayed by the latency offset + SFX) -> WAV recorder
+ *   record mix  (voice bus + backing delayed by the latency offset + SFX) -> WAV recorder
  *
  * Keeping it Oboe-free means the whole signal path is unit-tested on the host (native-tests/).
  */
@@ -41,7 +47,12 @@ class EngineCore {
     kMixerParamCount
   };
 
+  enum FxId : int { kFxReverb = 0, kFxHarmony = 1, kFxCount };
+
   enum ProbeState : int { kProbeIdle = 0, kProbeCapturing = 1, kProbeDone = 2 };
+
+  static constexpr int kMeterCount = 8;
+  static constexpr int kAnalysisCount = 10;
 
   struct Stats {
     std::atomic<int64_t> backingUnderruns{0};
@@ -67,6 +78,10 @@ class EngineCore {
   void setLowEndMode(bool on);
   bool lowEndMode() const { return lowEnd_.load(std::memory_order_relaxed); }
 
+  /** Reverb (fxId 0) and harmony (fxId 1) parameters; see Reverb::Param / Harmony::Param. */
+  bool setFxParam(int fxId, int paramId, float value);
+  float getFxParam(int fxId, int paramId) const;
+
   DspChain& chain() { return chain_; }
   SfxBank& sfx() { return sfx_; }
   Recorder& recorder() { return recorder_; }
@@ -90,9 +105,16 @@ class EngineCore {
   // ---- meters ----
   /**
    * out[0]=mic peak, out[1]=out L peak, out[2]=out R peak (peaks since the previous call),
-   * out[3]=compressor gain reduction dB, out[4]=gate openness 0..1, out[5]=limiter reduction dB.
+   * out[3]=compressor gain reduction dB, out[4]=gate openness 0..1, out[5]=limiter reduction dB,
+   * out[6]=sung pitch as MIDI note (-1 when unvoiced), out[7]=tuner target note (-1 when unvoiced).
    */
-  void readMeters(float* out6);
+  void readMeters(float* out8);
+
+  /**
+   * Key detection, slow-changing. out[0..4] = sung voice {valid, root 0..11, minor, score, seconds of
+   * evidence}, out[5..9] = backing track, same layout.
+   */
+  void readAnalysis(float* out10) const;
 
  private:
   /** Lets an event be reported at most once per period (counted in audio frames). */
@@ -118,6 +140,11 @@ class EngineCore {
   DspChain chain_;
   NoiseGate* gate_ = nullptr;
   Compressor* compressor_ = nullptr;
+  ParametricEq* eq_ = nullptr;
+  Tuner* tuner_ = nullptr;
+  Harmony harmony_;
+  Reverb reverb_;
+  ChromaAnalyzer chroma_;
   Limiter limiter_;
   SfxBank sfx_;
   Recorder recorder_;
@@ -160,6 +187,7 @@ class EngineCore {
   std::vector<float> recBuf_;      // stereo
   std::vector<float> probeOut_;
   std::vector<float> left_, right_;
+  std::vector<float> harmL_, harmR_, wetL_, wetR_, send_;
 
   // Meters (peak since last read)
   std::atomic<float> inPeak_{0.0f};

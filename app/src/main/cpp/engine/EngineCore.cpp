@@ -20,6 +20,12 @@ EngineCore::EngineCore() : backing_(kBackingRingFloats) {
   compressor_ = comp.get();
   chain_.install(kSlotGate, std::move(gate));
   chain_.install(kSlotCompressor, std::move(comp));
+  auto eq = std::make_unique<ParametricEq>();
+  auto tuner = std::make_unique<Tuner>();
+  eq_ = eq.get();
+  tuner_ = tuner.get();
+  chain_.install(kSlotEq, std::move(eq));
+  chain_.install(kSlotTuner, std::move(tuner));
 
   mix_[kInputGainDb].set(0.0f);
   mix_[kVoiceGain].set(1.0f);
@@ -40,12 +46,20 @@ EngineCore::EngineCore() : backing_(kBackingRingFloats) {
   probeOut_.assign(kMaxBlockFrames, 0.0f);
   left_.assign(kMaxBlockFrames, 0.0f);
   right_.assign(kMaxBlockFrames, 0.0f);
+  harmL_.assign(kMaxBlockFrames, 0.0f);
+  harmR_.assign(kMaxBlockFrames, 0.0f);
+  wetL_.assign(kMaxBlockFrames, 0.0f);
+  wetR_.assign(kMaxBlockFrames, 0.0f);
+  send_.assign(kMaxBlockFrames, 0.0f);
 }
 
 void EngineCore::prepare(float sampleRate) {
   sampleRate_ = sampleRate;
   smoothCoef_ = msToCoef(15.0f, sampleRate);
   chain_.prepare(sampleRate, kMaxBlockFrames);
+  harmony_.prepare(sampleRate, kMaxBlockFrames);
+  reverb_.prepare(sampleRate);
+  chroma_.prepare(sampleRate);
   limiter_.prepare(sampleRate);
   limiter_.setCeilingDb(-0.5f);
   sfx_.prepare(sampleRate);
@@ -59,7 +73,9 @@ void EngineCore::prepare(float sampleRate) {
 
   backingPlaying_ = false;
   backingIdleFrames_ = 1 << 30;
-  compressor_->setControlRateDivisor(lowEnd_.load(std::memory_order_relaxed) ? 4 : 1);
+  const bool lowEnd = lowEnd_.load(std::memory_order_relaxed);
+  compressor_->setControlRateDivisor(lowEnd ? 4 : 1);
+  tuner_->setParam(Tuner::kLowEnd, lowEnd ? 1.0f : 0.0f);
   prepared_ = true;
 }
 
@@ -81,6 +97,23 @@ float EngineCore::getMixerParam(int id) const {
 void EngineCore::setLowEndMode(bool on) {
   lowEnd_.store(on, std::memory_order_relaxed);
   compressor_->setControlRateDivisor(on ? 4 : 1);
+  tuner_->setParam(Tuner::kLowEnd, on ? 1.0f : 0.0f);
+}
+
+bool EngineCore::setFxParam(int fxId, int paramId, float value) {
+  switch (fxId) {
+    case kFxReverb: return reverb_.setParam(paramId, value);
+    case kFxHarmony: return harmony_.setParam(paramId, value);
+    default: return false;
+  }
+}
+
+float EngineCore::getFxParam(int fxId, int paramId) const {
+  switch (fxId) {
+    case kFxReverb: return reverb_.getParam(paramId);
+    case kFxHarmony: return harmony_.getParam(paramId);
+    default: return 0.0f;
+  }
 }
 
 size_t EngineCore::pushBacking(const float* interleavedStereo, size_t frames) {
@@ -91,6 +124,7 @@ size_t EngineCore::pushBacking(const float* interleavedStereo, size_t frames) {
     stats_.backingOverflowFrames.fetch_add(static_cast<int64_t>(frames - n), std::memory_order_relaxed);
   }
   backingPushSeq_.fetch_add(1, std::memory_order_release);
+  chroma_.push(interleavedStereo, frames);
   return n;
 }
 
@@ -233,6 +267,14 @@ void EngineCore::processChunk(const float* mic, float* out, int n) {
   raisePeak(inPeak_, peakIn);
   chain_.process(voice_.data(), n);
 
+  // ---- harmony + reverb (voice bus) ----
+  harmony_.process(tuner_->dryInput(), n, *tuner_, harmL_.data(), harmR_.data());
+  for (int i = 0; i < n; ++i) {
+    const size_t si = static_cast<size_t>(i);
+    send_[si] = voice_[si] + 0.5f * (harmL_[si] + harmR_[si]);
+  }
+  reverb_.process(send_.data(), wetL_.data(), wetR_.data(), n);
+
   // ---- backing + effects ----
   readBacking(n);
   sfx_.render(sfxBuf_.data(), n);
@@ -245,14 +287,15 @@ void EngineCore::processChunk(const float* mic, float* out, int n) {
     const float sg = sfxGain_.next(smoothCoef_);
     const float mg = masterGain_.next(smoothCoef_);
 
-    const float v = voice_[si];
+    const float vL = voice_[si] + harmL_[si] + wetL_[si];
+    const float vR = voice_[si] + harmR_[si] + wetR_[si];
     const float bl = backingBuf_[2 * si];
     const float br = backingBuf_[2 * si + 1];
     const float sl = sfxBuf_[2 * si];
     const float sr = sfxBuf_[2 * si + 1];
 
-    left_[si] = (v * vg + bl * bg + sl * sg) * mg;
-    right_[si] = (v * vg + br * bg + sr * sg) * mg;
+    left_[si] = (vL * vg + bl * bg + sl * sg) * mg;
+    right_[si] = (vR * vg + br * bg + sr * sg) * mg;
 
     // Record bus: independent of monitor / master levels. The backing goes through a delay so the
     // vocal (which arrives late by the round-trip latency) lines up with it in the file.
@@ -260,8 +303,8 @@ void EngineCore::processChunk(const float* mic, float* out, int n) {
     backingDelay_[2 * backingDelayWrite_ + 1] = br;
     if (recording) {
       const size_t rd = (backingDelayWrite_ - static_cast<size_t>(recOffset)) & backingDelayMask_;
-      recBuf_[2 * si] = clampf(v * recVoice + backingDelay_[2 * rd] * recBacking + sl * sg, -1.0f, 1.0f);
-      recBuf_[2 * si + 1] = clampf(v * recVoice + backingDelay_[2 * rd + 1] * recBacking + sr * sg, -1.0f, 1.0f);
+      recBuf_[2 * si] = clampf(vL * recVoice + backingDelay_[2 * rd] * recBacking + sl * sg, -1.0f, 1.0f);
+      recBuf_[2 * si + 1] = clampf(vR * recVoice + backingDelay_[2 * rd + 1] * recBacking + sr * sg, -1.0f, 1.0f);
     }
     backingDelayWrite_ = (backingDelayWrite_ + 1) & backingDelayMask_;
   }
@@ -296,6 +339,21 @@ void EngineCore::processChunk(const float* mic, float* out, int n) {
   }
 }
 
+void EngineCore::readAnalysis(float* out) const {
+  const KeyEstimator::Result v = tuner_->voiceKey();
+  const KeyEstimator::Result b = chroma_.result();
+  out[0] = v.valid ? 1.0f : 0.0f;
+  out[1] = static_cast<float>(v.root);
+  out[2] = v.minor ? 1.0f : 0.0f;
+  out[3] = v.score;
+  out[4] = v.mass;
+  out[5] = b.valid ? 1.0f : 0.0f;
+  out[6] = static_cast<float>(b.root);
+  out[7] = b.minor ? 1.0f : 0.0f;
+  out[8] = b.score;
+  out[9] = b.mass;
+}
+
 void EngineCore::readMeters(float* out) {
   out[0] = inPeak_.exchange(0.0f, std::memory_order_relaxed);
   out[1] = outPeakL_.exchange(0.0f, std::memory_order_relaxed);
@@ -303,6 +361,8 @@ void EngineCore::readMeters(float* out) {
   out[3] = compressor_->gainReductionDb();
   out[4] = gate_->openAmount();
   out[5] = limiter_.gainReductionDb();
+  out[6] = tuner_->detectedMidi();
+  out[7] = tuner_->targetMidi();
 }
 
 }  // namespace cl

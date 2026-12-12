@@ -60,13 +60,19 @@ class AudioEngineController(
 
     private val lifecycleMutex = Mutex()
     private val infoBuffer = DoubleArray(InfoIdx.COUNT)
-    private val meterBuffer = FloatArray(6)
+    private val meterBuffer = FloatArray(8)
+    private val analysisBuffer = FloatArray(Analysis.FLOATS)
 
     private val _info = MutableStateFlow(EngineInfo())
     val info: StateFlow<EngineInfo> = _info.asStateFlow()
 
     private val _meters = MutableStateFlow(Meters())
     val meters: StateFlow<Meters> = _meters.asStateFlow()
+
+    private val _analysis = MutableStateFlow(Analysis())
+
+    /** Key detection of the singer and of the backing track, ~4 Hz. */
+    val analysis: StateFlow<Analysis> = _analysis.asStateFlow()
 
     private val _recordOffsetMs = MutableStateFlow(0f)
     val recordOffsetMs: StateFlow<Float> = _recordOffsetMs.asStateFlow()
@@ -121,6 +127,7 @@ class AudioEngineController(
                 stopService()
                 _info.value = EngineInfo(lowEnd = lowEnd)
                 _meters.value = Meters()
+                _analysis.value = Analysis()
             }
         }
     }
@@ -137,10 +144,54 @@ class AudioEngineController(
 
     // ---- parameters ----
 
-    fun pushAll(gate: GateParams, compressor: CompressorParams, mixer: MixerState) {
-        setGate(gate)
-        setCompressor(compressor)
-        setMixer(mixer)
+    fun pushAll(rack: RackState) {
+        setGate(rack.gate)
+        setCompressor(rack.compressor)
+        setEq(rack.eq)
+        setTuner(rack.tuner)
+        setHarmony(rack.harmony)
+        setReverb(rack.reverb)
+        setMixer(rack.mixer)
+    }
+
+    fun setEq(p: EqParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetDspEnabled(handle, DspSlot.EQ, p.enabled)
+        for (i in 0 until EqParams.BAND_COUNT) {
+            val band = p.bands[i]
+            NativeBridge.nSetDspParam(handle, DspSlot.EQ, i * 3, band.freqHz)
+            NativeBridge.nSetDspParam(handle, DspSlot.EQ, i * 3 + 1, p.effectiveGainDb(i))
+            NativeBridge.nSetDspParam(handle, DspSlot.EQ, i * 3 + 2, band.q)
+        }
+    }
+
+    fun setTuner(p: TunerParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.KEY_ROOT, p.keyRoot.toFloat())
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.SCALE, p.scale.nativeId.toFloat())
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.RETUNE_MS, p.retuneMs)
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.AMOUNT, p.amount)
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.CORRECT, if (p.correct) 1f else 0f)
+    }
+
+    /** Forgets what the detector has heard so far, e.g. when a new song starts. */
+    fun resetKeyDetection() {
+        if (isAvailable) NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.RESET_KEY, 1f)
+    }
+
+    fun setHarmony(p: HarmonyParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetFxParam(handle, FxId.HARMONY, HarmonyParam.ENABLED, if (p.enabled) 1f else 0f)
+        NativeBridge.nSetFxParam(handle, FxId.HARMONY, HarmonyParam.THIRD, p.thirdLevel)
+        NativeBridge.nSetFxParam(handle, FxId.HARMONY, HarmonyParam.FIFTH, p.fifthLevel)
+    }
+
+    fun setReverb(p: ReverbParams) {
+        if (!isAvailable) return
+        NativeBridge.nSetFxParam(handle, FxId.REVERB, ReverbParam.ENABLED, if (p.enabled) 1f else 0f)
+        NativeBridge.nSetFxParam(handle, FxId.REVERB, ReverbParam.SIZE, p.size)
+        NativeBridge.nSetFxParam(handle, FxId.REVERB, ReverbParam.DAMP, p.damp)
+        NativeBridge.nSetFxParam(handle, FxId.REVERB, ReverbParam.MIX, p.mix)
     }
 
     fun setGate(p: GateParams) {
@@ -301,11 +352,15 @@ class AudioEngineController(
                     compressorGrDb = meterBuffer[3],
                     gateOpen = meterBuffer[4],
                     limiterGrDb = meterBuffer[5],
+                    sungMidi = meterBuffer[6],
+                    targetMidi = meterBuffer[7],
                 )
                 val infoEvery = if (lowEnd) 3 else 8
                 if (tick % infoEvery == 0) {
                     val info = readInfo()
                     maybeAutoOffset(info)
+                    NativeBridge.nGetAnalysis(handle, analysisBuffer)
+                    _analysis.value = Analysis.from(analysisBuffer)
                 }
                 tick++
                 delay(if (lowEnd) 100L else 33L)

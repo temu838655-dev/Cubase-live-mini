@@ -7,21 +7,32 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cubaselive.mini.CubaseLiveApp
+import com.cubaselive.mini.audio.Analysis
 import com.cubaselive.mini.audio.AudioDeviceItem
 import com.cubaselive.mini.audio.CompressorParams
 import com.cubaselive.mini.audio.DeviceScan
 import com.cubaselive.mini.audio.EngineInfo
 import com.cubaselive.mini.audio.EngineStatus
+import com.cubaselive.mini.audio.EqParams
 import com.cubaselive.mini.audio.GateParams
+import com.cubaselive.mini.audio.HarmonyParams
 import com.cubaselive.mini.audio.Meters
 import com.cubaselive.mini.audio.MixerState
 import com.cubaselive.mini.audio.ProbeFailure
 import com.cubaselive.mini.audio.ProbeOutcome
+import com.cubaselive.mini.audio.RackState
 import com.cubaselive.mini.audio.RecordFormat
 import com.cubaselive.mini.audio.RecordingResult
+import com.cubaselive.mini.audio.ReverbParams
 import com.cubaselive.mini.audio.RoutingAdvice
+import com.cubaselive.mini.audio.ScaleKind
 import com.cubaselive.mini.audio.StartResult
+import com.cubaselive.mini.audio.TunerParams
 import com.cubaselive.mini.data.AppLog
+import com.cubaselive.mini.data.PresetCodec
+import com.cubaselive.mini.data.PresetInfo
+import com.cubaselive.mini.data.PresetTooNewException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -39,6 +50,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class StudioPhase { Loading, FatalError, NeedPermission, NoInput, Ready }
+
+/** One-shot outcome of a preset action, shown inline under the preset list. */
+sealed interface PresetNotice {
+    data class Saved(val name: String) : PresetNotice
+    data class Loaded(val name: String) : PresetNotice
+    data class Deleted(val name: String) : PresetNotice
+    data object SaveFailed : PresetNotice
+    data object LoadFailed : PresetNotice
+    data object TooNew : PresetNotice
+}
 
 sealed interface ProbeUi {
     data object Idle : ProbeUi
@@ -71,7 +92,19 @@ data class StudioUiState(
 
     val gate: GateParams = GateParams(),
     val compressor: CompressorParams = CompressorParams(),
+    val eq: EqParams = EqParams(),
+    val eqBand: Int = EqParams.MID,
+    val tuner: TunerParams = TunerParams(),
+    val followKey: Boolean = true,
+    val keyShift: Int = 0,
+    val harmony: HarmonyParams = HarmonyParams(),
+    val reverb: ReverbParams = ReverbParams(),
     val mixer: MixerState = MixerState(),
+
+    val presets: List<PresetInfo> = emptyList(),
+    val presetsLoaded: Boolean = false,
+    val activePresetId: String? = null,
+    val presetNotice: PresetNotice? = null,
 
     val lowEnd: Boolean = false,
     val lowEndHintDismissed: Boolean = false,
@@ -102,6 +135,30 @@ data class StudioUiState(
     }
 }
 
+internal fun rackOf(s: StudioUiState): RackState = RackState(
+    gate = s.gate,
+    compressor = s.compressor,
+    eq = s.eq,
+    tuner = s.tuner,
+    followKey = s.followKey,
+    keyShift = s.keyShift,
+    harmony = s.harmony,
+    reverb = s.reverb,
+    mixer = s.mixer,
+)
+
+internal fun StudioUiState.withRack(r: RackState): StudioUiState = copy(
+    gate = r.gate,
+    compressor = r.compressor,
+    eq = r.eq,
+    tuner = r.tuner,
+    followKey = r.followKey,
+    keyShift = r.keyShift,
+    harmony = r.harmony,
+    reverb = r.reverb,
+    mixer = r.mixer,
+)
+
 private data class EngineSnapshot(
     val status: EngineStatus,
     val recording: Boolean,
@@ -115,19 +172,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val devices = app.devices
     private val settings = app.settings
 
-    private val _state = MutableStateFlow(
-        StudioUiState(
-            engineAvailable = engine.isAvailable,
-            engineLoadError = engine.loadError,
-            lowEnd = settings.lowEndMode,
-            recordFormat = settings.recordFormat,
-        ),
-    )
+    private val presetRepo = app.presets
+
+    private val _state = MutableStateFlow(initialState())
     val state: StateFlow<StudioUiState> = _state.asStateFlow()
 
     /** High-rate streams stay out of [state] so only the small composables that show them redraw. */
     val info: StateFlow<EngineInfo> = engine.info
     val meters: StateFlow<Meters> = engine.meters
+    val analysis: StateFlow<Analysis> = engine.analysis
 
     private val rescanRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var engineJob: Job? = null
@@ -137,10 +190,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var runningInputId = -1
     private var runningOutputId = -1
 
+    private var saveJob: Job? = null
+    private var keyCandidate: Pair<Int, Boolean>? = null
+    private var keyCandidateHits = 0
+
     init {
-        val s = _state.value
-        engine.pushAll(s.gate, s.compressor, s.mixer)
+        engine.pushAll(rackOf(_state.value))
         refreshPermissions()
+        refreshPresets()
+        viewModelScope.launch {
+            engine.analysis.collect { onAnalysis(it) }
+        }
 
         viewModelScope.launch {
             merge(app.devices.deviceChanges(), rescanRequests)
@@ -304,18 +364,224 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // ---- DSP and mixer ----
 
     fun updateGate(transform: (GateParams) -> GateParams) {
-        val next = _state.updateAndGet { it.copy(gate = transform(it.gate)) }
+        val next = _state.updateAndGet { it.copy(gate = transform(it.gate), activePresetId = null) }
         engine.setGate(next.gate)
+        scheduleSave()
     }
 
     fun updateCompressor(transform: (CompressorParams) -> CompressorParams) {
-        val next = _state.updateAndGet { it.copy(compressor = transform(it.compressor)) }
+        val next = _state.updateAndGet { it.copy(compressor = transform(it.compressor), activePresetId = null) }
         engine.setCompressor(next.compressor)
+        scheduleSave()
+    }
+
+    fun updateEq(transform: (EqParams) -> EqParams) {
+        val next = _state.updateAndGet { it.copy(eq = transform(it.eq), activePresetId = null) }
+        engine.setEq(next.eq)
+        scheduleSave()
+    }
+
+    fun selectEqBand(index: Int) {
+        _state.update { it.copy(eqBand = index.coerceIn(0, EqParams.BAND_COUNT - 1)) }
+    }
+
+    fun updateHarmony(transform: (HarmonyParams) -> HarmonyParams) {
+        val next = _state.updateAndGet { it.copy(harmony = transform(it.harmony), activePresetId = null) }
+        engine.setHarmony(next.harmony)
+        scheduleSave()
+    }
+
+    fun updateReverb(transform: (ReverbParams) -> ReverbParams) {
+        val next = _state.updateAndGet { it.copy(reverb = transform(it.reverb), activePresetId = null) }
+        engine.setReverb(next.reverb)
+        scheduleSave()
     }
 
     fun updateMixer(transform: (MixerState) -> MixerState) {
         val next = _state.updateAndGet { it.copy(mixer = transform(it.mixer)) }
         engine.setMixer(next.mixer)
+        scheduleSave()
+    }
+
+    // ---- key and auto-tune ----
+
+    fun updateTuner(transform: (TunerParams) -> TunerParams) {
+        val next = _state.updateAndGet { it.copy(tuner = transform(it.tuner), activePresetId = null) }
+        engine.setTuner(next.tuner)
+        scheduleSave()
+    }
+
+    /** Quick key change from the main screen: shifts the detected key, or the chosen key when not following. */
+    fun transposeKey(semitones: Int) {
+        val best = engine.analysis.value.best
+        val next = _state.updateAndGet { s ->
+            if (s.followKey) {
+                val shift = Math.floorMod(s.keyShift + semitones + 6, 12) - 6
+                val tuner = if (best != null) {
+                    s.tuner.copy(keyRoot = Math.floorMod(best.root + shift, 12), scale = best.scale)
+                } else {
+                    s.tuner.copy(keyRoot = Math.floorMod(s.tuner.keyRoot + semitones, 12))
+                }
+                s.copy(keyShift = shift, tuner = tuner, activePresetId = null)
+            } else {
+                s.copy(tuner = s.tuner.copy(keyRoot = Math.floorMod(s.tuner.keyRoot + semitones, 12)), activePresetId = null)
+            }
+        }
+        engine.setTuner(next.tuner)
+        scheduleSave()
+    }
+
+    /** Picking a key or a scale by hand takes over from the detector. */
+    fun setKey(root: Int, scale: ScaleKind) {
+        val next = _state.updateAndGet {
+            it.copy(
+                followKey = false,
+                keyShift = 0,
+                tuner = it.tuner.copy(keyRoot = Math.floorMod(root, 12), scale = scale),
+                activePresetId = null,
+            )
+        }
+        engine.setTuner(next.tuner)
+        scheduleSave()
+    }
+
+    fun setScale(scale: ScaleKind) = setKey(_state.value.tuner.keyRoot, scale)
+
+    fun setFollowKey(on: Boolean) {
+        val next = _state.updateAndGet { s ->
+            if (!on) {
+                s.copy(followKey = false, activePresetId = null)
+            } else {
+                val best = engine.analysis.value.best
+                val tuner = if (best != null) {
+                    s.tuner.copy(keyRoot = Math.floorMod(best.root + s.keyShift, 12), scale = best.scale)
+                } else {
+                    s.tuner
+                }
+                s.copy(followKey = true, tuner = tuner, activePresetId = null)
+            }
+        }
+        engine.setTuner(next.tuner)
+        scheduleSave()
+    }
+
+    /** Forgets what the detector has heard, e.g. when a new song starts. */
+    fun resetKeyDetection() {
+        keyCandidate = null
+        keyCandidateHits = 0
+        engine.resetKeyDetection()
+    }
+
+    /** The detector must agree with itself for about three readings before the key follows it. */
+    private fun onAnalysis(analysis: Analysis) {
+        val best = analysis.best
+        if (best == null) {
+            keyCandidate = null
+            keyCandidateHits = 0
+            return
+        }
+        val seen = best.root to best.minor
+        if (seen == keyCandidate) keyCandidateHits++ else {
+            keyCandidate = seen
+            keyCandidateHits = 1
+        }
+        if (keyCandidateHits < KEY_STABLE_READINGS) return
+
+        val s = _state.value
+        if (!s.followKey) return
+        val root = Math.floorMod(best.root + s.keyShift, 12)
+        if (s.tuner.keyRoot == root && s.tuner.scale == best.scale) return
+        val next = _state.updateAndGet {
+            if (!it.followKey) it else it.copy(tuner = it.tuner.copy(keyRoot = root, scale = best.scale))
+        }
+        engine.setTuner(next.tuner)
+    }
+
+    // ---- presets ----
+
+    fun refreshPresets() {
+        viewModelScope.launch {
+            val list = presetRepo.list()
+            _state.update { it.copy(presets = list, presetsLoaded = true) }
+        }
+    }
+
+    fun applyPreset(id: String) {
+        viewModelScope.launch {
+            val base = rackOf(_state.value)
+            presetRepo.load(id, base).fold(
+                onSuccess = { rack ->
+                    val name = _state.value.presets.firstOrNull { it.id == id }?.name ?: ""
+                    _state.update { it.withRack(rack).copy(activePresetId = id, presetNotice = PresetNotice.Loaded(name)) }
+                    engine.pushAll(rackOf(_state.value))
+                    scheduleSave()
+                },
+                onFailure = { e ->
+                    AppLog.w("Preset", "Load failed for $id: ${e.javaClass.simpleName}: ${e.message}")
+                    _state.update {
+                        it.copy(presetNotice = if (e is PresetTooNewException) PresetNotice.TooNew else PresetNotice.LoadFailed)
+                    }
+                },
+            )
+        }
+    }
+
+    fun savePreset(name: String) {
+        viewModelScope.launch {
+            presetRepo.save(name, rackOf(_state.value)).fold(
+                onSuccess = { info ->
+                    val list = presetRepo.list()
+                    _state.update {
+                        it.copy(presets = list, activePresetId = info.id, presetNotice = PresetNotice.Saved(info.name))
+                    }
+                },
+                onFailure = { e ->
+                    AppLog.w("Preset", "Save failed: ${e.javaClass.simpleName}: ${e.message}")
+                    _state.update { it.copy(presetNotice = PresetNotice.SaveFailed) }
+                },
+            )
+        }
+    }
+
+    fun deletePreset(id: String) {
+        viewModelScope.launch {
+            val name = _state.value.presets.firstOrNull { it.id == id }?.name ?: ""
+            if (presetRepo.delete(id)) {
+                val list = presetRepo.list()
+                _state.update {
+                    it.copy(
+                        presets = list,
+                        activePresetId = if (it.activePresetId == id) null else it.activePresetId,
+                        presetNotice = PresetNotice.Deleted(name),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPresetNotice() {
+        _state.update { it.copy(presetNotice = null) }
+    }
+
+    // ---- persistence of the last session ----
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(SAVE_DEBOUNCE_MS)
+            settings.lastRack = PresetCodec.encodeRack(rackOf(_state.value))
+        }
+    }
+
+    private fun initialState(): StudioUiState {
+        val base = StudioUiState(
+            engineAvailable = engine.isAvailable,
+            engineLoadError = engine.loadError,
+            lowEnd = settings.lowEndMode,
+            recordFormat = settings.recordFormat,
+        )
+        val saved = settings.lastRack?.let { PresetCodec.decodeRack(it, RackState()) } ?: return base
+        return base.withRack(saved)
     }
 
     /** Main thread only: the native pad queue has a single producer. */
@@ -381,5 +647,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissRecording() {
         _state.update { it.copy(lastRecording = null, recordMessage = null) }
+    }
+
+    private companion object {
+        const val KEY_STABLE_READINGS = 3
+        const val SAVE_DEBOUNCE_MS = 600L
     }
 }

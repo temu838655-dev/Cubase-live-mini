@@ -75,10 +75,17 @@ JNI_FN(void, nGetInfo)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
 }
 
 JNI_FN(void, nGetMeters)(JNIEnv* env, jobject, jlong handle, jfloatArray out) {
-  if (env->GetArrayLength(out) < 6) return;
-  float values[6];
+  if (env->GetArrayLength(out) < cl::EngineCore::kMeterCount) return;
+  float values[cl::EngineCore::kMeterCount];
   engineFrom(handle)->core().readMeters(values);
-  env->SetFloatArrayRegion(out, 0, 6, values);
+  env->SetFloatArrayRegion(out, 0, cl::EngineCore::kMeterCount, values);
+}
+
+JNI_FN(void, nGetAnalysis)(JNIEnv* env, jobject, jlong handle, jfloatArray out) {
+  if (env->GetArrayLength(out) < cl::EngineCore::kAnalysisCount) return;
+  float values[cl::EngineCore::kAnalysisCount];
+  engineFrom(handle)->core().readAnalysis(values);
+  env->SetFloatArrayRegion(out, 0, cl::EngineCore::kAnalysisCount, values);
 }
 
 // ---- parameters ----
@@ -93,6 +100,10 @@ JNI_FN(void, nSetDspEnabled)(JNIEnv*, jobject, jlong handle, jint slot, jboolean
 
 JNI_FN(void, nSetDspParam)(JNIEnv*, jobject, jlong handle, jint slot, jint param, jfloat value) {
   engineFrom(handle)->core().chain().setParam(slot, param, value);
+}
+
+JNI_FN(void, nSetFxParam)(JNIEnv*, jobject, jlong handle, jint fx, jint param, jfloat value) {
+  engineFrom(handle)->core().setFxParam(fx, param, value);
 }
 
 JNI_FN(void, nSetLowEnd)(JNIEnv*, jobject, jlong handle, jboolean on) {

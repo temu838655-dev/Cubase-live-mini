@@ -468,7 +468,7 @@ void testCoreVoicePath() {
   CHECK(rig.outL == rig.outR);  // voice is centred
   CHECK_NEAR(peakOf(rig.outL, 12000, rig.outL.size()), 0.5f, 0.01f);
 
-  float meters[6];
+  float meters[cl::EngineCore::kMeterCount];
   rig.core.readMeters(meters);
   CHECK_NEAR(meters[0], 0.5f, 0.01f);
   CHECK_NEAR(meters[1], 0.5f, 0.01f);

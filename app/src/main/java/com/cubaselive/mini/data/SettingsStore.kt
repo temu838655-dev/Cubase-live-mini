@@ -26,8 +26,14 @@ class SettingsStore(context: Context) {
         get() = RecordFormat.entries.firstOrNull { it.name == prefs.getString(KEY_FORMAT, null) } ?: RecordFormat.Wav16
         set(value) = prefs.edit().putString(KEY_FORMAT, value.name).apply()
 
+    /** JSON of the last rack (see PresetCodec.encodeRack), restored on the next launch. */
+    var lastRack: String?
+        get() = prefs.getString(KEY_RACK, null)
+        set(value) = prefs.edit().putString(KEY_RACK, value).apply()
+
     private companion object {
         const val KEY_LOW_END = "low_end"
         const val KEY_FORMAT = "record_format"
+        const val KEY_RACK = "last_rack"
     }
 }

@@ -79,6 +79,8 @@ internal object MixerId {
 internal object DspSlot {
     const val GATE = 0
     const val COMPRESSOR = 1
+    const val EQ = 2
+    const val TUNER = 3
 }
 
 /** Mirrors `NoiseGate::Param`. */
@@ -140,6 +142,10 @@ data class Meters(
     val compressorGrDb: Float = 0f,
     val gateOpen: Float = 1f,
     val limiterGrDb: Float = 0f,
+    /** Sung pitch as a fractional MIDI note, negative while nothing pitched is sung. */
+    val sungMidi: Float = -1f,
+    /** Note the tuner is steering towards, negative while unvoiced. */
+    val targetMidi: Float = -1f,
 )
 
 data class EngineInfo(
