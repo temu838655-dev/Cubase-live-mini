@@ -153,13 +153,14 @@ private fun StudioContent(
     BackHandler(enabled = open != null) { openName = null }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth > maxHeight) {
+        val fullHeight = maxHeight
+        if (maxWidth > fullHeight) {
             Row(Modifier.fillMaxSize()) {
                 YoutubePlayerSection(
                     session = vm.youtube,
                     mini = false,
-                    browseHeight = maxHeight,
-                    watchHeight = maxHeight,
+                    browseHeight = fullHeight,
+                    watchHeight = fullHeight,
                     fill = true,
                     onToggleMini = { vm.setMiniPlayer(!state.miniPlayer) },
                     onPip = onEnterPip,
