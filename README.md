@@ -31,7 +31,9 @@ thêm 4 secret vào repo: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`
 | Dò key tự động từ giọng hát và từ nhạc nền, nút +1 / −1 nửa cung và đổi thang | Xong |
 | Hòa âm 3 và 5 theo thang, mỗi bè có âm lượng riêng | Xong |
 | Preset JSON (5 preset có sẵn, lưu / xóa preset riêng, nhớ cấu hình lần trước) | Xong |
-| Trình phát YouTube nửa trên màn hình, thu nhỏ (mini), cửa sổ nhỏ (PiP) | Xong |
+| Trình phát YouTube lớn (16:9 khi xem, toàn màn hình, xoay ngang chia đôi), thu nhỏ (mini), cửa sổ nhỏ (PiP) | Xong |
+| Auto giọng: nghe 8 giây rồi tự chỉnh mic, gate, nén, EQ, tông và Auto-Tune theo giọng bạn (3 kiểu: Tự nhiên, Ca sĩ, Pop) | Xong |
+| Màn chính gọn: nút nguồn mic + tông ở trên, lưới icon 3D, chạm icon nào mở trang chỉnh riêng của mục đó | Xong |
 | Thu âm thanh phát lại của YouTube để dò key nhạc nền và ghi vào bản thu | Xong (Android 10+) |
 | Mixer, pad SFX (8 âm tổng hợp sẵn + 8 pad nạp từ file, ví dụ tiếng cười), ghi WAV 16/24/32f và AAC 320 | Xong |
 | Chế độ máy yếu, log ẩn và nút Xuất log lỗi | Xong |
@@ -40,18 +42,23 @@ Xem kiến trúc chi tiết trong [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Đã kiểm chứng gì
 
-- Test C++ trên máy host (328 kiểm tra, gồm 156 cho engine và 172 cho khối DSP): Gate, Compressor, EQ,
-  dò cao độ, dịch cao độ, Auto-Tune, dò key, hòa âm, reverb, mixer, recorder, probe độ trễ, logger.
+- Test C++ trên máy host (358 kiểm tra, gồm 186 cho engine và 172 cho khối DSP): Gate, Compressor, EQ,
+  dò cao độ, dịch cao độ, Auto-Tune, dò key, hòa âm, reverb, mixer, recorder, probe độ trễ, logger, và đệm mic `MicFifo`
+  (lệch burst 240 / 256, trôi xung nhịp, mic đứng hình, hai luồng).
   Chạy sạch với ASan + UBSan; CI chạy lại ở chế độ Release mỗi lần push.
   Số đo: Auto-Tune kéo 450 Hz về 440,4 Hz; bè 3 và bè 5 của D4 trong C major ra F4 (349,2 Hz) và A4 (440,0 Hz);
   cả chuỗi hiệu ứng tốn khoảng 4% thời gian của một block 192 mẫu trên máy build.
 - Build thật trên GitHub Actions: Kotlin/Compose, NDK, bản release đã nén bằng R8.
 - Chạy thử trên emulator Android 14 (cả bản debug và bản release): app mở được, bật engine, đo độ trễ,
-  YouTube tải trong khung nửa trên, chế độ mini, hộp thoại cấp quyền thu âm thanh, trạng thái "Đang nghe nhạc nền",
-  và cửa sổ PiP khi thoát app.
+  YouTube tải trong khung lớn, chế độ mini, lưới icon và cả 13 trang chỉnh (Auto giọng, Auto-Tune, Hòa âm, EQ, Vang, Khử ồn,
+  Nén giọng, Âm lượng, Hiệu ứng, Preset, Thu âm, Nhạc nền, Thiết bị), trợ lý Auto giọng chạy tới kết quả, bố cục xoay ngang,
+  hộp thoại cấp quyền thu âm thanh, trạng thái "Đang nghe nhạc nền", và cửa sổ PiP khi thoát app.
 
 ## Chưa kiểm chứng (cần thử trên máy thật)
 
+- Sửa lỗi mic im lặng và tai nghe không nghe được: nguyên nhân được tìm từ log trên máy vivo V2111 (burst input 240 so với output 256, và output bị ghim vào loa ngoài).
+  Bản sửa đã qua test mô phỏng và emulator, nhưng chưa nghe thử trên chính máy đó.
+- Độ chuẩn của Auto giọng (gain, gate, EQ, kiểu Auto-Tune) với giọng thật; nút Toàn màn hình với video YouTube thật.
 - Chất lượng âm thanh thật: Auto-Tune, hòa âm và reverb nghe thế nào qua tai nghe. Bài test chỉ đo tần số và mức tín hiệu.
 - Độ trễ thật của từng máy (emulator không có đường âm thanh thật), và độ chính xác của phép đo độ trễ bằng chirp.
 - Thu âm thanh YouTube trên máy thật: Android cho phép thu âm thanh của chính app, nhưng độ trễ của đường thu khác độ trễ phát,
@@ -91,11 +98,12 @@ ctest --test-dir build-native --output-on-failure
 
 1. Cấp quyền micro khi app hỏi.
 2. Chọn micro và đầu ra. Nên dùng tai nghe có dây; loa ngoài + mic máy sẽ bị hú.
-3. Bấm **BẬT ENGINE**, nói thử và chỉnh Gate / Compressor / EQ / Reverb / Mixer. Chọn một preset có sẵn nếu muốn.
-4. Mở một bài hát trong khung YouTube. Bấm **BẬT THU NHẠC NỀN** (Android hỏi quyền một lần mỗi lần bật) để app dò key nhạc nền
+3. Bấm nút nguồn tròn trên thanh mic để bật mic, rồi bấm **AUTO** và hát vài câu trong 8 giây: app tự chỉnh theo giọng bạn.
+   Muốn chỉnh tay thì chạm icon tương ứng (Auto-Tune, Hòa âm, EQ, Vang, Khử ồn, Nén giọng, Âm lượng, Hiệu ứng, Preset, Thu âm, Nhạc nền, Thiết bị), chỉnh trong trang đó rồi bấm Quay lại.
+4. Mở một bài hát trong khung YouTube (bấm **Toàn màn hình** để xem to, thanh nhỏ phía trên vẫn có nguồn mic và tông). Vào icon **Nhạc nền**, bấm **BẬT THU NHẠC NỀN** (Android hỏi quyền một lần mỗi lần bật) để app dò key nhạc nền
    và ghi nhạc vào bản thu. Dùng nút **Thu nhỏ** để thu gọn video, **Cửa sổ nhỏ** để giữ video khi sang app khác.
 5. Bật **Auto-Tune**, để **Theo key nhạc nền** hoặc chọn key và thang thủ công; nút +1 / −1 đổi nửa cung ngay trên màn chính.
-6. Bấm **Đo độ trễ** (đặt mic gần loa) để app tự bù độ trễ khi ghi âm.
+6. Vào icon **Thiết bị**, bấm **Đo độ trễ** (đặt mic gần loa) để app tự bù độ trễ khi ghi âm.
 7. Máy giật hoặc vỡ tiếng: bật **Chế độ máy yếu** trong Cài đặt (app cũng tự gợi ý sau vài lần xrun).
 8. Gặp lỗi: Cài đặt → **Xuất log lỗi**, gửi file log cho nhà phát triển.
 

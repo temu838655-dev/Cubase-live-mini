@@ -15,7 +15,7 @@ app/
       dsp/        Common, SpscRing, Biquad, NoiseGate, Compressor, Limiter, DspChain, Eq, Scale, Fft,
                   PitchDetector, PitchShifter, Tuner, KeyEstimator, ChromaAnalyzer, Harmony, Reverb, SfxBank
       io/         WavFormat, Recorder
-      engine/     EngineCore (không phụ thuộc Oboe), AudioEngine (vỏ Oboe), LatencyProbe, EngineLogger
+      engine/     EngineCore (không phụ thuộc Oboe), MicFifo (đệm mic co giãn), AudioEngine (vỏ Oboe), LatencyProbe, EngineLogger
       jni/        jni_bridge.cpp
     java/com/cubaselive/mini/
       CubaseLiveApp.kt            Singleton toàn app: engine, devices, settings, presets, youtube, capture, sfx
@@ -30,14 +30,16 @@ app/
         SfxDecoder.kt             MediaCodec: file âm thanh -> PCM float cho pad
         AacExporter.kt            WAV 16-bit -> m4a
         RackModels.kt, EqMath.kt  Tham số EQ / Tuner / Harmony / Reverb, đường cong EQ để vẽ
+        AutoVoice.kt              Trợ lý Auto giọng: nghe 8 giây rồi tính gain, gate, nén, EQ, kiểu Auto-Tune
         EngineModels.kt           Data class, hằng số khớp với C++
       data/                       AppLog, SettingsStore, PresetCodec, FactoryPresets, PresetRepository, SfxLibrary
       youtube/                    YoutubeSession: một WebView sống cùng process
       ui/
         theme/                    StudioTheme, UiText
-        components/               Knob, LevelMeter, StudioPanel, SfxPad, Shimmer, ...
-        studio/                   StudioViewModel, StudioScreen, StudioPanels, VoicePanels
-        youtube/                  Khung phát, thanh điều khiển, BackingPanel
+        components/               Knob, LevelMeter, StudioPanel, SfxPad, Shimmer, FeatureTile, FeatureIcons, ...
+        studio/                   StudioViewModel, StudioScreen, StudioHome (lưới icon + trang từng mục), KaraokeStrip,
+                                  AutoVoicePanel, StudioPanels, VoicePanels
+        youtube/                  Khung phát (tự đổi cỡ, toàn màn hình), thanh điều khiển, BackingPanel
         settings/                 SettingsViewModel, SettingsScreen
 native-tests/                     Test C++ trên máy host (cùng mã nguồn với app)
 ```
@@ -47,7 +49,7 @@ native-tests/                     Test C++ trên máy host (cùng mã nguồn v�
 ```
  Mic (điện thoại / dây / USB / Bluetooth)
         |
-   Oboe input stream (không callback, đọc bằng read(timeout = 0))
+   Oboe input stream (callback) --> MicFifo (đệm co giãn)
         |
         v
  +--------------------- Oboe output callback (đồng hồ chủ) -----------------------------+
@@ -68,10 +70,19 @@ callback đi qua hàng đợi SPSC không khóa (log, ghi âm), mọi tham số 
 (làm mượt 15 ms để không bị tiếng "tách").
 
 ### Duplex
-- Output là đồng hồ chủ. Input mở dạng không callback, `read` được gọi trong callback của output.
-- 4 callback đầu xả input; nếu input tồn quá `frames + 3 * inBurst` thì bỏ phần cũ.
-- Preset input thử lần lượt Unprocessed -> VoiceRecognition -> Generic
-  (VoiceCommunication cho Bluetooth SCO/BLE).
+- Output là đồng hồ chủ. Input mở dạng callback và ghi vào `MicFifo`; callback của output luôn lấy đủ một block từ FIFO.
+  Lý do: trên một số máy (vivo V2111, Android 12) burst của input là 240 mẫu còn burst của output là 256, nên kiểu
+  `read(timeout = 0)` trong callback output thiếu mẫu ở gần như mọi block (log ghi ~188 lần thiếu mỗi giây) và giọng bị cắt vụn.
+- `MicFifo` giữ đầu đọc cách đầu ghi `target` mẫu. `target` thích ứng theo cục dữ liệu lớn nhất input từng giao (tối đa 1024),
+  tăng thêm một chunk sau mỗi lần cạn, và giảm chậm sau 20 giây sạch. Lệch xung nhịp giữa hai thiết bị được triệt bằng cách
+  đọc nhanh hoặc chậm tối đa ±0,4% (nội suy tuyến tính). Cạn thì làm mờ rồi nạp lại; dư quá nhiều thì khóa lại vị trí.
+- Preset input: chế độ 0 (mặc định) VoiceRecognition -> Generic -> Unprocessed; chế độ 1 Unprocessed -> VoiceRecognition -> Generic;
+  chế độ 2 Generic -> VoiceRecognition -> Unprocessed. VoiceCommunication dùng cho Bluetooth SCO/BLE.
+- Canh mic im lặng (`AudioEngineController`): nếu đỉnh input < 1e-6 suốt 4 giây sau 1,5 giây chạy thì khởi động lại với chế độ preset kế tiếp
+  (tối đa 2 lần), sau đó báo `MicHealth.NoSignal` để giao diện hiện hướng dẫn.
+- Định tuyến: ở chế độ tự động engine nhận device id 0 (hệ thống tự chọn), nên cắm tai nghe là âm thanh chuyển sang tai nghe;
+  chỉ ghim id khi người dùng chọn tay, hoặc khi có Bluetooth / mic giao tiếp. Khi thiết bị đã chọn đổi so với thiết bị đang chạy,
+  `reconcileRoute()` khởi động lại engine. Mọi sự kiện cắm / rút thiết bị đều được ghi vào log (`Devices`).
 - Khi thiết bị ngắt, stream tự mở lại (tối đa 4 lần / 10 giây), sau đó báo trạng thái Error.
 - Stream output đặt `AllowedCapturePolicy::None` để tiếng monitor không bị chính bộ thu âm thanh phát lại bắt vào (tránh vòng lặp).
 
@@ -152,6 +163,15 @@ không lưu `monitorOn` và `backingGain`. 5 preset có sẵn (chỉ đọc) tro
 
 ## 7. Pad SFX
 
+### Auto giọng
+`AutoVoiceAnalyzer` thu `inPeak` và cao độ đang hát trong 8 giây, rồi tính:
+- Gain mic để đỉnh giọng nằm quanh -10 dBFS (giới hạn -6..+24 dB).
+- Ngưỡng Gate = nền ồn (phân vị 10) + gain + 9 dB; ngưỡng Compressor = mức to - 8 dB, tỉ lệ 3 hoặc 4 theo độ chênh to nhỏ.
+- EQ Trầm / Giữa / Cao theo âm vực (trung vị MIDI < 55: giọng trầm, >= 62: giọng cao).
+- Kiểu Auto-Tune: Tự nhiên (retune 90 ms, amount 0,7), Ca sĩ (35 ms, 0,9, mặc định), Pop (8 ms, 1,0).
+Áp dụng xong sẽ bật Gate, Compressor, EQ, Reverb, bật Theo key nhạc nền và Auto-Tune. Khi chưa dò được key thì thang tạm là Chromatic,
+để Auto-Tune vẫn kéo về nốt gần nhất thay vì im lặng.
+
 8 âm đầu tổng hợp sẵn trong `SfxBank`. 8 pad sau (slot 8–15) nạp từ file người dùng chọn: `SfxLibrary` chép file vào bộ nhớ riêng của app,
 `SfxDecoder` giải mã bằng MediaCodec (tối đa 15 s, chuẩn hóa đỉnh về 0,9), rồi `nSfxLoad`. Engine chỉ nhận âm khi đã chạy (cần tần số lấy mẫu),
 nên các pad được nạp lại mỗi lần engine khởi động.
@@ -173,6 +193,12 @@ nên các pad được nạp lại mỗi lần engine khởi động.
 - `StudioUiState` không chứa dữ liệu tần số cao, nên kéo núm vặn chỉ làm recompose panel liên quan.
 - Màn hình có đủ bốn trạng thái: Loading (shimmer), Empty/NeedPermission (hình + nút), Error (thông
   báo + Thử lại), Ready. Khung YouTube và panel preset cũng có shimmer, lỗi + Thử lại.
+- Bố cục màn Studio: khung YouTube cố định ở trên (cao ~40% khi duyệt, đúng khổ 16:9 khi mở video, chiếm nửa trái khi xoay ngang),
+  dưới đó là `KaraokeStrip` (nút nguồn mic, đồng hồ mức mic, nút Auto, chỉnh tông, kim cao độ), dưới nữa là `StudioHome`.
+  `StudioHome` là lưới icon 3D (`FeatureTile`); chạm một icon thì lưới đổi sang trang riêng của mục đó (`AnimatedContent`),
+  nút Quay lại hoặc phím Back về lưới. Mục đang mở lưu bằng `rememberSaveable`.
+- Toàn màn hình: `YoutubeSession` bắt `onShowCustomView`, giao view video cho `YoutubeFullscreen` (xoay ngang, ẩn thanh hệ thống) và
+  phủ `FullscreenBar` (nguồn mic, tông, kim cao độ) lên trên. Nút "Toàn màn hình" tìm nút của YouTube bằng JS rồi gửi một cú chạm thật.
 - Giao diện không gọi JNI trực tiếp, chỉ đi qua `AudioEngineController`.
 - Log: Kotlin và C++ ghi chung `files/logs/engine.log` (xoay vòng ở ~1.5 MB). Cài đặt -> Xuất log lỗi
   gộp thông tin thiết bị + log cũ + log hiện tại thành một file để chia sẻ.

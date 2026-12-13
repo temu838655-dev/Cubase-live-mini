@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cubaselive.mini.audio.EngineStatus
 import com.cubaselive.mini.audio.PlaybackCaptureService
+import com.cubaselive.mini.audio.RoutingAdvice
 import com.cubaselive.mini.ui.components.FeatureGlyph
 import com.cubaselive.mini.ui.components.FeatureIcon
 import com.cubaselive.mini.ui.components.FeatureTile
@@ -167,7 +170,9 @@ private fun FeatureGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (state.advice.isNotEmpty() && state.isRunning) {
-            item(key = "advice", span = { GridItemSpan(maxLineSpan) }) { AdviceBanners(state.advice) }
+            item(key = "advice", span = { GridItemSpan(maxLineSpan) }) {
+                AdviceRow(advice = state.advice.first(), onClick = { onOpen(Feature.Device) })
+            }
         }
         items(Feature.entries, key = { it.name }) { feature ->
             val lit = isLit(feature, state, capture.isOn)
@@ -181,6 +186,34 @@ private fun FeatureGrid(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+@Composable
+private fun AdviceRow(advice: RoutingAdvice, onClick: () -> Unit) {
+    val text = when (advice) {
+        RoutingAdvice.SpeakerFeedback -> UiText.ADVICE_SPEAKER_SHORT
+        RoutingAdvice.BluetoothLatency -> UiText.ADVICE_BLUETOOTH_SHORT
+    }
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(Studio.Warning.copy(alpha = 0.12f), shape)
+            .border(1.dp, Studio.Warning.copy(alpha = 0.4f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .background(Studio.Warning, CircleShape),
+        )
+        Text(text, style = Studio.BodyDim.copy(color = Studio.TextPrimary), modifier = Modifier.weight(1f))
     }
 }
 
