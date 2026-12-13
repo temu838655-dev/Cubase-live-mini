@@ -80,7 +80,7 @@ dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sd
 
 # Opens a feature from the home grid, takes a screenshot, and returns to the grid with the Back key.
 open_feature() {
-  if tap_text "$1" exact; then
+  if tap_scroll "$1" exact; then
     sleep 2
     shot "$2"
     return 0
@@ -111,9 +111,13 @@ sleep 6
 shot 02-engine-started
 dump ui-engine-started
 
+# Shrink the player so each feature page has room in the screenshots.
+tap_text "Thu nhỏ" exact
+sleep 3
+
 # Auto page: start the voice assistant (the emulator mic is silent, so it must end in a clear message).
 if open_feature "Auto giọng" 03-auto-page; then
-  tap_text "BẮT ĐẦU NGHE GIỌNG" || true
+  tap_scroll "BẮT ĐẦU NGHE GIỌNG" || true
   sleep 3
   shot 03b-auto-listening
   sleep 10
@@ -156,6 +160,9 @@ if open_feature "Hiệu ứng" 07-sfx-page; then
   tap_scroll "Chỉnh pad" exact && { sleep 2; shot 07b-sfx-edit; }
   close_feature
 fi
+
+tap_text "Mở rộng" exact
+sleep 3
 
 # Full screen without an open video must fail politely, not crash.
 tap_text "Toàn màn hình" exact

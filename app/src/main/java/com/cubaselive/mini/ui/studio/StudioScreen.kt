@@ -194,7 +194,7 @@ private fun StudioContent(
             }
         } else {
             val watchHeight = (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.5f)
-            val browseHeight = (maxHeight * 0.45f).coerceAtLeast(watchHeight)
+            val browseHeight = (maxHeight * 0.4f).coerceAtLeast(watchHeight)
             Column(Modifier.fillMaxSize()) {
                 YoutubePlayerSection(
                     session = vm.youtube,

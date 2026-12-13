@@ -166,7 +166,7 @@ private fun FeatureGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.advice.isNotEmpty()) {
+        if (state.advice.isNotEmpty() && state.isRunning) {
             item(key = "advice", span = { GridItemSpan(maxLineSpan) }) { AdviceBanners(state.advice) }
         }
         items(Feature.entries, key = { it.name }) { feature ->
@@ -357,6 +357,7 @@ private fun FeatureBody(
         }
 
         Feature.Device -> {
+            if (state.advice.isNotEmpty()) AdviceBanners(state.advice)
             EnginePanel(
                 inputs = state.inputs,
                 outputs = state.outputs,
