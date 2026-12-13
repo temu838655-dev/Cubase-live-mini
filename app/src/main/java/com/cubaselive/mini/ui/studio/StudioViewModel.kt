@@ -4,14 +4,20 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cubaselive.mini.CubaseLiveApp
 import com.cubaselive.mini.audio.Analysis
+import com.cubaselive.mini.audio.AutoVoiceAnalyzer
+import com.cubaselive.mini.audio.AutoVoiceFailure
+import com.cubaselive.mini.audio.AutoVoicePlan
+import com.cubaselive.mini.audio.AutoVoiceUi
 import com.cubaselive.mini.audio.AudioDeviceItem
 import com.cubaselive.mini.audio.CaptureState
 import com.cubaselive.mini.audio.CompressorParams
+import com.cubaselive.mini.audio.DeviceKind
 import com.cubaselive.mini.audio.DeviceScan
 import com.cubaselive.mini.audio.EngineInfo
 import com.cubaselive.mini.audio.EngineStatus
@@ -19,6 +25,7 @@ import com.cubaselive.mini.audio.EqParams
 import com.cubaselive.mini.audio.GateParams
 import com.cubaselive.mini.audio.HarmonyParams
 import com.cubaselive.mini.audio.Meters
+import com.cubaselive.mini.audio.MicHealth
 import com.cubaselive.mini.audio.MixerState
 import com.cubaselive.mini.audio.ProbeFailure
 import com.cubaselive.mini.audio.ProbeOutcome
@@ -28,6 +35,7 @@ import com.cubaselive.mini.audio.RecordingResult
 import com.cubaselive.mini.audio.ReverbParams
 import com.cubaselive.mini.audio.RoutingAdvice
 import com.cubaselive.mini.audio.ScaleKind
+import com.cubaselive.mini.audio.SingerStyle
 import com.cubaselive.mini.audio.StartResult
 import com.cubaselive.mini.audio.TunerParams
 import com.cubaselive.mini.data.AppLog
@@ -53,6 +61,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class StudioPhase { Loading, FatalError, NeedPermission, NoInput, Ready }
 
@@ -200,6 +209,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val capture: StateFlow<CaptureState> = app.capture.state
     val captureLevel: StateFlow<Float> = app.capture.level
 
+    val micHealth: StateFlow<MicHealth> = engine.micHealth
+
+    private val _autoVoice = MutableStateFlow<AutoVoiceUi>(AutoVoiceUi.Idle)
+
+    /** Progress and outcome of the "Auto" assistant that tunes the rack to the singer's voice. */
+    val autoVoice: StateFlow<AutoVoiceUi> = _autoVoice.asStateFlow()
+    private var autoJob: Job? = null
+
     private val rescanRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var engineJob: Job? = null
     private var recordJob: Job? = null
@@ -298,9 +315,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val outputs = scan.outputs.ifEmpty { listOf(AudioDeviceItem.SystemDefault) }
         val (recommendedIn, recommendedOut) = devices.recommend(DeviceScan(scan.inputs, outputs))
         _state.update { s ->
-            val engineActive = s.isEngineActive
-            val keptIn = if (manualInput || engineActive) scan.inputs.firstOrNull { it.id == s.selectedInput?.id } else null
-            val keptOut = if (manualOutput || engineActive) outputs.firstOrNull { it.id == s.selectedOutput?.id } else null
+            val keptIn = if (manualInput) scan.inputs.firstOrNull { it.id == s.selectedInput?.id } else null
+            val keptOut = if (manualOutput) outputs.firstOrNull { it.id == s.selectedOutput?.id } else null
             val input = keptIn ?: recommendedIn
             val output = keptOut ?: recommendedOut
             s.copy(
@@ -312,7 +328,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 scanned = true,
             )
         }
-        restartIfDeviceLost()
+        reconcileRoute()
     }
 
     fun selectInput(item: AudioDeviceItem) {
@@ -331,13 +347,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.isRunning) launchStart(restart = true)
     }
 
-    private fun restartIfDeviceLost() {
+    /** A headset was plugged in or pulled out while singing: move the running engine to the new route. */
+    private fun reconcileRoute() {
         val s = _state.value
         if (!s.isRunning || engineJob?.isActive == true) return
-        val lostInput = s.inputs.none { it.id == runningInputId }
-        val lostOutput = runningOutputId != 0 && s.outputs.none { it.id == runningOutputId }
-        if (lostInput || lostOutput) {
-            AppLog.w("Studio", "Active device disappeared (in=$runningInputId out=$runningOutputId), restarting engine")
+        val inputChanged = s.selectedInput?.id != runningInputId
+        val outputChanged = (s.selectedOutput?.id ?: 0) != runningOutputId
+        if (inputChanged || outputChanged) {
+            AppLog.i(
+                "Studio",
+                "Route changed (in $runningInputId -> ${s.selectedInput?.id}, out $runningOutputId -> ${s.selectedOutput?.id}), restarting engine",
+            )
             launchStart(restart = true)
         }
     }
@@ -368,9 +388,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(busy = true, startError = null, probe = ProbeUi.Idle) }
             if (restart) engine.stop()
             devices.applyInputRoute(input)
+            val bluetoothAround = s.outputs.any { it.kind == DeviceKind.Bluetooth }
+            val inputId = if (manualInput || input.isCommunication) input.id else 0
+            val outputId = if (manualOutput || bluetoothAround) output.id else 0
             val result = engine.start(
-                inputId = input.id,
-                outputId = output.id,
+                inputId = inputId,
+                outputId = outputId,
                 lowEnd = settings.lowEndMode,
                 communicationMic = input.isCommunication,
             )
@@ -387,6 +410,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             _state.update { it.copy(busy = false) }
+            rescan()
         }
     }
 
@@ -507,6 +531,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (best == null) {
             keyCandidate = null
             keyCandidateHits = 0
+            // Until a key is heard, correcting to a guessed key would pull the voice onto wrong notes.
+            val s = _state.value
+            if (s.followKey && s.tuner.scale != ScaleKind.Chromatic) {
+                val next = _state.updateAndGet {
+                    if (!it.followKey) it else it.copy(tuner = it.tuner.copy(scale = ScaleKind.Chromatic))
+                }
+                engine.setTuner(next.tuner)
+            }
             return
         }
         val seen = best.root to best.minor
@@ -524,6 +556,87 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (!it.followKey) it else it.copy(tuner = it.tuner.copy(keyRoot = root, scale = best.scale))
         }
         engine.setTuner(next.tuner)
+    }
+
+    // ---- auto voice ----
+
+    /** Listens for a few seconds and then sets gain, gate, compressor, EQ, key and Auto-Tune for this singer. */
+    fun startAutoVoice(style: SingerStyle) {
+        if (autoJob?.isActive == true) return
+        if (!_state.value.isRunning) {
+            _autoVoice.value = AutoVoiceUi.Failed(AutoVoiceFailure.EngineOff)
+            return
+        }
+        resetKeyDetection()
+        autoJob = viewModelScope.launch {
+            val analyzer = AutoVoiceAnalyzer()
+            val totalMs = (AutoVoiceAnalyzer.LISTEN_SECONDS * 1000f).toLong()
+            val startedAt = SystemClock.elapsedRealtime()
+            _autoVoice.value = AutoVoiceUi.Listening(0f, 0f)
+            withTimeoutOrNull(totalMs) {
+                engine.meters.collect { m ->
+                    analyzer.add(m.inPeak, m.sungMidi)
+                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                    _autoVoice.value = AutoVoiceUi.Listening(
+                        progress = (elapsed / totalMs.toFloat()).coerceIn(0f, 1f),
+                        voicedSeconds = analyzer.voicedTicks / METER_TICKS_PER_SECOND,
+                    )
+                }
+            }
+            if (!_state.value.isRunning) {
+                _autoVoice.value = AutoVoiceUi.Failed(AutoVoiceFailure.EngineOff)
+                return@launch
+            }
+            if (!analyzer.hasSignal()) {
+                _autoVoice.value = AutoVoiceUi.Failed(AutoVoiceFailure.NoSignal)
+                return@launch
+            }
+            val plan = analyzer.plan()
+            if (plan == null) {
+                _autoVoice.value = AutoVoiceUi.Failed(AutoVoiceFailure.NoVoice)
+                return@launch
+            }
+            applyAutoPlan(plan, style)
+            _autoVoice.value = AutoVoiceUi.Done(plan, style, engine.analysis.value.best?.name)
+        }
+    }
+
+    fun cancelAutoVoice() {
+        autoJob?.cancel()
+        _autoVoice.value = AutoVoiceUi.Idle
+    }
+
+    fun dismissAutoVoice() {
+        if (autoJob?.isActive != true) _autoVoice.value = AutoVoiceUi.Idle
+    }
+
+    /** Changes only how strongly the voice is pulled onto the notes, e.g. after the assistant ran. */
+    fun setSingerStyle(style: SingerStyle) {
+        updateTuner { it.copy(correct = true, retuneMs = style.retuneMs, amount = style.amount) }
+        val done = _autoVoice.value
+        if (done is AutoVoiceUi.Done) _autoVoice.value = done.copy(style = style)
+    }
+
+    private fun applyAutoPlan(plan: AutoVoicePlan, style: SingerStyle) {
+        updateMixer { it.copy(inputGainDb = plan.inputGainDb) }
+        updateGate { it.copy(enabled = true, thresholdDb = plan.gateThresholdDb) }
+        updateCompressor {
+            it.copy(
+                enabled = true,
+                thresholdDb = plan.compressorThresholdDb,
+                ratio = plan.compressorRatio,
+                makeupDb = 3f,
+            )
+        }
+        updateEq { eq ->
+            eq.copy(enabled = true)
+                .withBand(EqParams.BASS) { it.copy(gainDb = plan.bassDb) }
+                .withBand(EqParams.MID) { it.copy(gainDb = plan.midDb) }
+                .withBand(EqParams.TREBLE) { it.copy(gainDb = plan.trebleDb) }
+        }
+        updateTuner { it.copy(correct = true, retuneMs = style.retuneMs, amount = style.amount) }
+        setFollowKey(true)
+        updateReverb { if (it.enabled) it else it.copy(enabled = true, size = 0.5f, damp = 0.45f, mix = 0.2f) }
     }
 
     // ---- presets ----
@@ -740,6 +853,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val KEY_STABLE_READINGS = 3
+        const val METER_TICKS_PER_SECOND = 30f
         const val SAVE_DEBOUNCE_MS = 600L
     }
 }

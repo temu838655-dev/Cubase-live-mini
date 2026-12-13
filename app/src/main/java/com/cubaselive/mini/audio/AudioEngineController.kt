@@ -80,6 +80,17 @@ class AudioEngineController(
     private val _recordingResults = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 4)
     val recordingResults: SharedFlow<RecordingResult> = _recordingResults.asSharedFlow()
 
+    private val _micHealth = MutableStateFlow(MicHealth.Ok)
+
+    /** Whether the microphone delivers any signal at all; flips to [MicHealth.NoSignal] after every input mode failed. */
+    val micHealth: StateFlow<MicHealth> = _micHealth.asStateFlow()
+
+    private var lastStart = StartArgs()
+    private var presetMode = 0
+    private var silentMs = 0L
+    private var runningMs = 0L
+    private var rotating = false
+
     @Volatile private var lowEnd = false
     @Volatile private var autoOffset = true
     private var pollJob: Job? = null
@@ -102,7 +113,10 @@ class AudioEngineController(
         return lifecycleMutex.withLock {
             withContext(Dispatchers.Default) {
                 this@AudioEngineController.lowEnd = lowEnd
-                val code = NativeBridge.nStart(handle, inputId, outputId, 48_000, lowEnd, communicationMic)
+                lastStart = StartArgs(inputId, outputId, lowEnd, communicationMic)
+                presetMode = 0
+                resetMicWatch()
+                val code = NativeBridge.nStart(handle, inputId, outputId, 48_000, lowEnd, communicationMic, presetMode)
                 if (code == 0) {
                     startService()
                     startPolling()
@@ -113,6 +127,52 @@ class AudioEngineController(
                     StartResult.Failed(code, message)
                 }
             }
+        }
+    }
+
+    private fun resetMicWatch() {
+        silentMs = 0L
+        runningMs = 0L
+        rotating = false
+        _micHealth.value = MicHealth.Ok
+    }
+
+    /** The mic stayed digitally silent: reopen the input with the next capture mode (voice recognition, unprocessed, generic). */
+    private fun rotateInputMode() {
+        if (rotating) return
+        if (presetMode >= 2) {
+            if (_micHealth.value != MicHealth.NoSignal) {
+                AppLog.w("Engine", "Mic silent in every input mode")
+                _micHealth.value = MicHealth.NoSignal
+            }
+            silentMs = Long.MIN_VALUE / 2
+            return
+        }
+        rotating = true
+        _micHealth.value = MicHealth.Retrying
+        scope.launch(Dispatchers.Default) {
+            lifecycleMutex.withLock {
+                presetMode += 1
+                AppLog.w("Engine", "Mic silent, retrying with input mode $presetMode")
+                val a = lastStart
+                NativeBridge.nStart(handle, a.inputId, a.outputId, 48_000, a.lowEnd, a.communicationMic, presetMode)
+                silentMs = 0L
+                runningMs = 0L
+            }
+            rotating = false
+        }
+    }
+
+    private fun watchMic(info: EngineInfo, inPeak: Float, stepMs: Long) {
+        if (!info.isRunning || rotating) return
+        runningMs += stepMs
+        if (runningMs < 1_500L) return
+        if (inPeak > 1e-6f) {
+            silentMs = 0L
+            if (_micHealth.value != MicHealth.Ok) _micHealth.value = MicHealth.Ok
+        } else {
+            silentMs += stepMs
+            if (silentMs >= 4_000L) rotateInputMode()
         }
     }
 
@@ -371,6 +431,8 @@ class AudioEngineController(
                     sungMidi = meterBuffer[6],
                     targetMidi = meterBuffer[7],
                 )
+                val stepMs = if (lowEnd) 100L else 33L
+                watchMic(_info.value, meterBuffer[0], stepMs)
                 val infoEvery = if (lowEnd) 3 else 8
                 if (tick % infoEvery == 0) {
                     val info = readInfo()
@@ -413,6 +475,13 @@ class AudioEngineController(
     private fun stopService() {
         context.stopService(Intent(context, AudioForegroundService::class.java))
     }
+
+    private data class StartArgs(
+        val inputId: Int = 0,
+        val outputId: Int = 0,
+        val lowEnd: Boolean = false,
+        val communicationMic: Boolean = false,
+    )
 
     private companion object {
         const val PROBE_DONE = 2

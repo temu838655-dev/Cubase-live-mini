@@ -23,6 +23,7 @@
 #include "engine/EngineCore.h"
 #include "engine/EngineLogger.h"
 #include "engine/LatencyProbe.h"
+#include "engine/MicFifo.h"
 #include "io/Recorder.h"
 #include "io/WavFormat.h"
 
@@ -135,6 +136,222 @@ void testSpscRing() {
   }
   producer.join();
   CHECK(inOrder);
+}
+
+
+// Feeds a sine through MicFifo the way the phone does: the mic callback delivers `chunk` frames on
+// its own clock, the output callback asks for `block` frames on another. Returns the worst
+// second-difference residual of the output sine after the warm-up, which is ~0 for clean audio and
+// large for any dropout, repeat or click.
+struct FifoSim {
+  int64_t underruns = 0;
+  int64_t relocks = 0;
+  double worstResidual = 0.0;
+  int target = 0;
+  int silentBlocksAfterWarmup = 0;
+};
+
+FifoSim simulateFifo(int chunk, int block, double producerPpm, double seconds, int stallAtChunk = -1,
+                     int stallChunks = 0) {
+  cl::MicFifo fifo;
+  fifo.prepare(chunk, block, false);
+  const double sr = 48000.0;
+  const double prodRate = sr * (1.0 + producerPpm * 1e-6);
+  const double w = 2.0 * 3.14159265358979 * 440.0 / sr;
+
+  std::vector<float> in(static_cast<size_t>(chunk));
+  std::vector<float> out(static_cast<size_t>(block));
+  int64_t inFrames = 0;
+  double nextProd = 0.0;   // seconds
+  double nextCons = 0.0;
+  int64_t outFrames = 0;
+  int chunkIndex = 0;
+  int64_t lastOutIndex = -1;
+  float prev1 = 0.0f, prev2 = 0.0f;
+  int cleanRun = 0;
+  FifoSim res;
+  const double c2 = 2.0 * std::cos(w);
+
+  while (nextCons < seconds) {
+    if (nextProd <= nextCons) {
+      const bool stalled = stallAtChunk >= 0 && chunkIndex >= stallAtChunk && chunkIndex < stallAtChunk + stallChunks;
+      if (!stalled) {
+        for (int i = 0; i < chunk; ++i) in[static_cast<size_t>(i)] = 0.5f * std::sin(static_cast<float>(w * static_cast<double>(inFrames + i)));
+        fifo.write(in.data(), chunk);
+        inFrames += chunk;
+      }
+      ++chunkIndex;
+      nextProd += static_cast<double>(chunk) / prodRate;
+    } else {
+      const bool full = fifo.read(out.data(), block);
+      for (int i = 0; i < block; ++i) {
+        const float s = out[static_cast<size_t>(i)];
+        ++outFrames;
+        if (full && outFrames > 24000) {
+          ++cleanRun;
+          if (cleanRun > 3) {
+            const double e = std::fabs(static_cast<double>(s) - c2 * prev1 + prev2);
+            res.worstResidual = std::max(res.worstResidual, e);
+          }
+        } else {
+          cleanRun = 0;
+        }
+        prev2 = prev1;
+        prev1 = s;
+      }
+      if (!full && outFrames > 24000) ++res.silentBlocksAfterWarmup;
+      (void)lastOutIndex;
+      nextCons += static_cast<double>(block) / sr;
+    }
+  }
+  res.underruns = fifo.underruns();
+  res.relocks = fifo.relocks();
+  res.target = fifo.targetFrames();
+  return res;
+}
+
+void testMicFifo() {
+  std::puts("MicFifo");
+
+  // The phone from the bug report: 240-frame mic bursts, 256-frame output callbacks.
+  {
+    const FifoSim r = simulateFifo(240, 256, 0.0, 10.0);
+    CHECK(r.underruns == 0);
+    CHECK(r.relocks == 0);
+    CHECK(r.worstResidual < 0.01);
+  }
+  // Clock drift in both directions is steered out without a single glitch.
+  {
+    const FifoSim fast = simulateFifo(240, 256, 400.0, 20.0);
+    CHECK(fast.underruns == 0);
+    CHECK(fast.relocks == 0);
+    CHECK(fast.worstResidual < 0.01);
+    const FifoSim slow = simulateFifo(240, 256, -400.0, 20.0);
+    CHECK(slow.underruns == 0);
+    CHECK(slow.relocks == 0);
+    CHECK(slow.worstResidual < 0.01);
+  }
+  // Other burst combinations seen on phones.
+  {
+    const FifoSim a = simulateFifo(192, 192, 50.0, 8.0);
+    CHECK(a.underruns == 0 && a.worstResidual < 0.01);
+    const FifoSim b = simulateFifo(480, 128, -80.0, 8.0);
+    CHECK(b.underruns == 0 && b.worstResidual < 0.01);
+    const FifoSim c = simulateFifo(128, 480, 120.0, 8.0);
+    CHECK(c.underruns == 0 && c.worstResidual < 0.01);
+  }
+  // A mic that delivers much bigger lumps than its reported burst settles after a moment.
+  {
+    cl::MicFifo fifo;
+    fifo.prepare(240, 256, false);
+    const double sr = 48000.0;
+    const double w = 2.0 * 3.14159265358979 * 440.0 / sr;
+    std::vector<float> in(960), out(256);
+    int64_t inFrames = 0;
+    double nextProd = 0.0, nextCons = 0.0;
+    int64_t consumed = 0;
+    int64_t underrunsAfterWarmup = 0, base = 0;
+    while (nextCons < 8.0) {
+      if (nextProd <= nextCons) {
+        for (int i = 0; i < 960; ++i) in[static_cast<size_t>(i)] = 0.5f * std::sin(static_cast<float>(w * static_cast<double>(inFrames + i)));
+        fifo.write(in.data(), 960);
+        inFrames += 960;
+        nextProd += 960.0 / sr;
+      } else {
+        fifo.read(out.data(), 256);
+        consumed += 256;
+        if (consumed == 3 * 48000) base = fifo.underruns();
+        nextCons += 256.0 / sr;
+      }
+    }
+    underrunsAfterWarmup = fifo.underruns() - base;
+    CHECK(underrunsAfterWarmup == 0);
+    CHECK(fifo.targetFrames() >= 256 + 960);
+  }
+
+  // A stalled microphone thread (about 60 ms) is absorbed once and the target grows.
+  {
+    const FifoSim r = simulateFifo(240, 256, 0.0, 12.0, 1000, 12);
+    CHECK(r.underruns >= 1);
+    CHECK(r.target > 512);
+    CHECK(r.worstResidual < 0.01);  // clean again once it refilled
+  }
+
+  // The producer racing ahead is cut back to the target and counted.
+  {
+    cl::MicFifo fifo;
+    fifo.prepare(240, 256, false);
+    std::vector<float> small(240, 0.25f);
+    for (int i = 0; i < 4; ++i) fifo.write(small.data(), static_cast<int>(small.size()));
+    float out[256];
+    CHECK(fifo.read(out, 256));
+    CHECK(fifo.relocks() == 0);
+    std::vector<float> big(20000, 0.25f);
+    fifo.write(big.data(), static_cast<int>(big.size()));
+    CHECK(fifo.read(out, 256));
+    CHECK(fifo.relocks() == 1);
+    CHECK(fifo.overrunFrames() > 10000);
+    CHECK_NEAR(out[100], 0.25, 1e-6);
+  }
+
+  // Nothing written yet: silence, and it is not an underrun.
+  {
+    cl::MicFifo fifo;
+    fifo.prepare(240, 256, false);
+    float out[256];
+    for (int i = 0; i < 256; ++i) out[i] = 1.0f;
+    CHECK(!fifo.read(out, 256));
+    CHECK(out[0] == 0.0f && out[255] == 0.0f);
+    CHECK(fifo.underruns() == 0);
+  }
+
+  // Peak meter of the producer side.
+  {
+    cl::MicFifo fifo;
+    fifo.prepare(240, 256, false);
+    std::vector<float> a(240, 0.0f);
+    a[7] = -0.6f;
+    fifo.write(a.data(), 240);
+    CHECK_NEAR(fifo.takePeak(), 0.6, 1e-6);
+    CHECK_NEAR(fifo.takePeak(), 0.0, 1e-6);
+  }
+
+  // Two real threads: a ramp must come out in order (zeros while refilling are allowed).
+  {
+    cl::MicFifo fifo;
+    fifo.prepare(240, 256, false);
+    std::atomic<bool> stop{false};
+    std::thread producer([&] {
+      std::vector<float> chunk(240);
+      int64_t n = 0;
+      while (!stop.load()) {
+        for (int i = 0; i < 240; ++i) chunk[static_cast<size_t>(i)] = 1e-6f * static_cast<float>(n + i + 1);
+        fifo.write(chunk.data(), 240);
+        n += 240;
+        std::this_thread::sleep_for(std::chrono::microseconds(4800));
+      }
+    });
+    float out[256];
+    float last = 0.0f;
+    bool ordered = true;
+    int nonZero = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (std::chrono::steady_clock::now() < until) {
+      fifo.read(out, 256);
+      for (int i = 0; i < 256; ++i) {
+        if (out[i] > 0.0f) {
+          ++nonZero;
+          if (out[i] + 1e-9f < last) ordered = false;
+          last = out[i];
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(5333));
+    }
+    stop.store(true);
+    producer.join();
+    CHECK(ordered);
+    CHECK(nonZero > 20000);
+  }
 }
 
 void testNoiseGate() {
@@ -717,6 +934,7 @@ void testCpuBudget() {
 
 int main() {
   testSpscRing();
+  testMicFifo();
   testNoiseGate();
   testCompressor();
   testLimiter();

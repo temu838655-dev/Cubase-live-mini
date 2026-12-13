@@ -10,6 +10,9 @@ enum class EngineStatus {
     }
 }
 
+/** Whether the microphone delivers audio: [Retrying] while another capture mode is being tried, [NoSignal] when all failed. */
+enum class MicHealth { Ok, Retrying, NoSignal }
+
 enum class DeviceKind { BuiltIn, Wired, Usb, Bluetooth, Other }
 
 data class AudioDeviceItem(

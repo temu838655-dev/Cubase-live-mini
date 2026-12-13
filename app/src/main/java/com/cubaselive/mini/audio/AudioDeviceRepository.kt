@@ -52,10 +52,12 @@ class AudioDeviceRepository(context: Context) {
     fun deviceChanges(): Flow<Unit> = callbackFlow {
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                AppLog.i("Devices", "added: ${describe(addedDevices)}")
                 trySend(Unit)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                AppLog.i("Devices", "removed: ${describe(removedDevices)}")
                 trySend(Unit)
             }
         }
@@ -63,6 +65,9 @@ class AudioDeviceRepository(context: Context) {
         trySend(Unit)
         awaitClose { audioManager.unregisterAudioDeviceCallback(callback) }
     }
+
+    private fun describe(devices: Array<out AudioDeviceInfo>?): String =
+        devices?.joinToString { "${it.id}:type${it.type}:${it.productName}${if (it.isSink) ":out" else ":in"}" } ?: "none"
 
     /** Best automatic choice: wired / USB first, then Bluetooth, then the phone's own mic and speaker. */
     fun recommend(scan: DeviceScan): Pair<AudioDeviceItem?, AudioDeviceItem?> {

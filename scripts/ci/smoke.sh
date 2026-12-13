@@ -56,12 +56,12 @@ PY
   return 1
 }
 
-# Like tap_text but scrolls the panel list until the node is on screen.
+# Like tap_text but scrolls the open page (lower part of the screen) until the node is on screen.
 tap_scroll() {
   local i
-  for i in $(seq 1 20); do
+  for i in $(seq 1 12); do
     tap_text "$1" "${2:-sub}" && return 0
-    adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 3)) 350
+    adb shell input swipe $((W / 2)) $((H * 92 / 100)) $((W / 2)) $((H * 70 / 100)) 350
     sleep 1
   done
   return 1
@@ -69,9 +69,27 @@ tap_scroll() {
 
 scroll_top() {
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    adb shell input swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 4 / 5)) 250
+  for i in 1 2 3 4 5 6; do
+    adb shell input swipe $((W / 2)) $((H * 72 / 100)) $((W / 2)) $((H * 95 / 100)) 200
   done
+  sleep 1
+}
+
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" >/dev/null 2>&1; }
+
+# Opens a feature from the home grid, takes a screenshot, and returns to the grid with the Back key.
+open_feature() {
+  if tap_text "$1" exact; then
+    sleep 2
+    shot "$2"
+    return 0
+  fi
+  return 1
+}
+
+close_feature() {
+  adb shell input keyevent KEYCODE_BACK
   sleep 1
 }
 
@@ -82,49 +100,81 @@ adb exec-out screencap -p > "$OUT/01b-youtube.png"
 
 tap_text "Thu nhỏ" exact
 sleep 4
-adb exec-out screencap -p > "$OUT/01c-mini.png"
+shot 01c-mini
+tap_text "Mở rộng" exact
+sleep 3
+shot 01d-grid
 
-tap_scroll "BẬT ENGINE"
+# Mic power button on the karaoke strip.
+tap_text "Bật mic" exact
 sleep 6
-adb exec-out screencap -p > "$OUT/02-engine-started.png"
+shot 02-engine-started
+dump ui-engine-started
 
-scroll_top
-tap_scroll "BẬT THU NHẠC NỀN"
-sleep 4
-adb exec-out screencap -p > "$OUT/05-capture-dialog.png"
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui-capture-dialog.xml" >/dev/null 2>&1
-for label in "Start now" "Start" "Share screen" "Next"; do
-  tap_text "$label" exact && break
-done
-sleep 5
-adb exec-out screencap -p > "$OUT/06-capture-after.png"
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui-capture-after.xml" >/dev/null 2>&1
+# Auto page: start the voice assistant (the emulator mic is silent, so it must end in a clear message).
+if open_feature "Auto giọng" 03-auto-page; then
+  tap_text "BẮT ĐẦU NGHE GIỌNG" || true
+  sleep 3
+  shot 03b-auto-listening
+  sleep 10
+  shot 03c-auto-result
+  dump ui-auto-result
+  close_feature
+fi
 
-scroll_top
-tap_scroll "Đo độ trễ"
-sleep 7
-adb exec-out screencap -p > "$OUT/03-probe.png"
+# Device page: engine controls and the latency probe.
+if open_feature "Thiết bị" 04-device-page; then
+  tap_scroll "Đo độ trễ" && { sleep 7; shot 04b-probe; }
+  close_feature
+fi
 
-scroll_top
-for i in 1 2 3 4; do
-  adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 400
-  sleep 1
-  adb exec-out screencap -p > "$OUT/04-scroll-$i.png"
+# Backing page: playback capture dialog.
+if open_feature "Nhạc nền" 05-backing-page; then
+  tap_scroll "BẬT THU NHẠC NỀN" && {
+    sleep 4
+    shot 05b-capture-dialog
+    dump ui-capture-dialog
+    for label in "Start now" "Start" "Share screen" "Next"; do
+      tap_text "$label" exact && break
+    done
+    sleep 5
+    shot 05c-capture-after
+    dump ui-capture-after
+  }
+  close_feature
+fi
+
+# One page per remaining feature, to make sure each opens and draws.
+for pair in "Auto-Tune:06-autotune" "Hòa âm:06-harmony" "EQ:06-eq" "Vang:06-reverb" "Khử ồn:06-gate" "Nén giọng:06-compressor" "Âm lượng:06-mixer" "Preset:06-presets" "Thu âm:06-record"; do
+  label=${pair%%:*}
+  name=${pair##*:}
+  if open_feature "$label" "$name"; then close_feature; else echo "TILE NOT FOUND: $label"; fi
 done
 
 # Custom sound pads.
-if tap_scroll "Chỉnh pad" exact; then
-  sleep 2
-  adb exec-out screencap -p > "$OUT/04b-sfx-edit.png"
+if open_feature "Hiệu ứng" 07-sfx-page; then
+  tap_scroll "Chỉnh pad" exact && { sleep 2; shot 07b-sfx-edit; }
+  close_feature
 fi
 
-# Picture-in-picture: expand the player again, then leave the app with the engine running.
-scroll_top
-tap_text "Mở rộng" exact
+# Full screen without an open video must fail politely, not crash.
+tap_text "Toàn màn hình" exact
 sleep 3
+shot 08-fullscreen-try
+
+# Landscape: player on the left, strip and grid on the right.
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 4
+shot 09-landscape
+adb shell settings put system user_rotation 0
+adb shell settings put system accelerometer_rotation 1
+sleep 3
+
+# Picture-in-picture: leave the app with the engine running.
 adb shell input keyevent KEYCODE_HOME
 sleep 4
-adb exec-out screencap -p > "$OUT/07-pip.png"
+shot 10-pip
 adb shell dumpsys activity activities 2>/dev/null | grep -iE "pip|PictureInPicture" | head -20 > "$OUT/pip-dump.txt"
 
 adb logcat -d > "$OUT/logcat.txt"

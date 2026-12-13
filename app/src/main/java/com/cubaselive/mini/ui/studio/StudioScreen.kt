@@ -2,34 +2,34 @@ package com.cubaselive.mini.ui.studio
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cubaselive.mini.audio.EngineStatus
-import com.cubaselive.mini.audio.PlaybackCaptureService
 import com.cubaselive.mini.ui.components.Glyph
 import com.cubaselive.mini.ui.components.StatePlaceholder
 import com.cubaselive.mini.ui.components.StudioSkeleton
 import com.cubaselive.mini.ui.theme.Studio
 import com.cubaselive.mini.ui.theme.UiText
-import com.cubaselive.mini.ui.youtube.BackingPanel
+import com.cubaselive.mini.ui.youtube.YoutubeFullscreen
 import com.cubaselive.mini.ui.youtube.YoutubePipPlayer
 import com.cubaselive.mini.ui.youtube.YoutubePlayerSection
 import java.io.File
@@ -62,49 +62,76 @@ fun StudioScreen(
         return
     }
 
-    Column(
+    val fullscreen by vm.youtube.fullscreen.collectAsStateWithLifecycle()
+
+    Box(
         modifier
             .fillMaxSize()
-            .background(Studio.Bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(Studio.Bg),
     ) {
-        StudioHeader(status = state.status, onOpenSettings = onOpenSettings)
-        when (state.phase) {
-            StudioPhase.Loading -> StudioSkeleton()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            StudioHeader(status = state.status, onOpenSettings = onOpenSettings)
+            when (state.phase) {
+                StudioPhase.Loading -> StudioSkeleton()
 
-            StudioPhase.FatalError -> StatePlaceholder(
-                glyph = Glyph.Warning,
-                title = UiText.FATAL_TITLE,
-                message = listOfNotNull(UiText.FATAL_MESSAGE, state.engineLoadError).joinToString("\n\n"),
-                actionLabel = UiText.EXPORT_LOG,
-                onAction = onOpenSettings,
-                tint = Studio.Danger,
-            )
+                StudioPhase.FatalError -> StatePlaceholder(
+                    glyph = Glyph.Warning,
+                    title = UiText.FATAL_TITLE,
+                    message = listOfNotNull(UiText.FATAL_MESSAGE, state.engineLoadError).joinToString("\n\n"),
+                    actionLabel = UiText.EXPORT_LOG,
+                    onAction = onOpenSettings,
+                    tint = Studio.Danger,
+                )
 
-            StudioPhase.NeedPermission -> StatePlaceholder(
-                glyph = if (state.micPermanentlyDenied) Glyph.Lock else Glyph.Mic,
-                title = UiText.PERM_TITLE,
-                message = if (state.micPermanentlyDenied) UiText.PERM_DENIED_MESSAGE else UiText.PERM_MESSAGE,
-                actionLabel = if (state.micPermanentlyDenied) UiText.PERM_OPEN_SETTINGS else UiText.PERM_GRANT,
-                onAction = if (state.micPermanentlyDenied) onOpenAppSettings else onRequestPermission,
-            )
+                StudioPhase.NeedPermission -> StatePlaceholder(
+                    glyph = if (state.micPermanentlyDenied) Glyph.Lock else Glyph.Mic,
+                    title = UiText.PERM_TITLE,
+                    message = if (state.micPermanentlyDenied) UiText.PERM_DENIED_MESSAGE else UiText.PERM_MESSAGE,
+                    actionLabel = if (state.micPermanentlyDenied) UiText.PERM_OPEN_SETTINGS else UiText.PERM_GRANT,
+                    onAction = if (state.micPermanentlyDenied) onOpenAppSettings else onRequestPermission,
+                )
 
-            StudioPhase.NoInput -> StatePlaceholder(
-                glyph = Glyph.MicOff,
-                title = UiText.NO_INPUT_TITLE,
-                message = UiText.NO_INPUT_MESSAGE,
-                actionLabel = UiText.RESCAN,
-                onAction = { vm.rescan() },
-            )
+                StudioPhase.NoInput -> StatePlaceholder(
+                    glyph = Glyph.MicOff,
+                    title = UiText.NO_INPUT_TITLE,
+                    message = UiText.NO_INPUT_MESSAGE,
+                    actionLabel = UiText.RESCAN,
+                    onAction = { vm.rescan() },
+                )
 
-            StudioPhase.Ready -> StudioContent(
-                vm = vm,
-                state = state,
-                onShareRecording = onShareRecording,
-                onToggleCapture = onToggleCapture,
-                onEnterPip = onEnterPip,
-                onPickSfx = onPickSfx,
-            )
+                StudioPhase.Ready -> StudioContent(
+                    vm = vm,
+                    state = state,
+                    onShareRecording = onShareRecording,
+                    onToggleCapture = onToggleCapture,
+                    onEnterPip = onEnterPip,
+                    onPickSfx = onPickSfx,
+                )
+            }
+        }
+        val video = fullscreen
+        if (video != null) {
+            YoutubeFullscreen(vm.youtube, video) {
+                FullscreenBar(
+                    status = state.status,
+                    busy = state.busy,
+                    tuner = state.tuner,
+                    followKey = state.followKey,
+                    keyShift = state.keyShift,
+                    meters = vm.meters,
+                    onTogglePower = { togglePower(vm, state.status) },
+                    onTranspose = { vm.transposeKey(it) },
+                    onExit = { vm.youtube.exitFullscreen() },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(top = 8.dp),
+                )
+            }
         }
     }
 }
@@ -119,175 +146,104 @@ private fun StudioContent(
     onPickSfx: (Int) -> Unit,
 ) {
     val youtube by vm.youtube.ui.collectAsStateWithLifecycle()
+    var openName by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = featureByName(openName)
+
     BackHandler(enabled = youtube.canGoBack && !state.miniPlayer) { vm.youtube.goBack() }
+    BackHandler(enabled = open != null) { openName = null }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val playerHeight = (maxHeight * 0.4f).coerceIn(150.dp, 360.dp)
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            YoutubePlayerSection(
-                session = vm.youtube,
-                mini = state.miniPlayer,
-                playerHeight = playerHeight,
-                onToggleMini = { vm.setMiniPlayer(!state.miniPlayer) },
-                onPip = onEnterPip,
-                modifier = Modifier.widthIn(max = 640.dp),
-            )
-            StudioPanelList(
-                vm = vm,
-                state = state,
-                onShareRecording = onShareRecording,
-                onToggleCapture = onToggleCapture,
-                onPickSfx = onPickSfx,
-                pipAvailable = onEnterPip != null,
-                modifier = Modifier.weight(1f),
-            )
+        if (maxWidth > maxHeight) {
+            Row(Modifier.fillMaxSize()) {
+                YoutubePlayerSection(
+                    session = vm.youtube,
+                    mini = false,
+                    browseHeight = maxHeight,
+                    watchHeight = maxHeight,
+                    fill = true,
+                    onToggleMini = { vm.setMiniPlayer(!state.miniPlayer) },
+                    onPip = onEnterPip,
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                )
+                Column(
+                    Modifier
+                        .weight(0.45f)
+                        .fillMaxHeight(),
+                ) {
+                    StudioStrip(
+                        vm = vm,
+                        state = state,
+                        onOpenAuto = { openName = Feature.Auto.name },
+                        modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    )
+                    StudioHome(
+                        vm = vm,
+                        state = state,
+                        open = open,
+                        onOpenChange = { openName = it?.name },
+                        onShareRecording = onShareRecording,
+                        onToggleCapture = onToggleCapture,
+                        onPickSfx = onPickSfx,
+                        pipAvailable = onEnterPip != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            val watchHeight = (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.5f)
+            val browseHeight = (maxHeight * 0.45f).coerceAtLeast(watchHeight)
+            Column(Modifier.fillMaxSize()) {
+                YoutubePlayerSection(
+                    session = vm.youtube,
+                    mini = state.miniPlayer,
+                    browseHeight = browseHeight,
+                    watchHeight = watchHeight,
+                    fill = false,
+                    onToggleMini = { vm.setMiniPlayer(!state.miniPlayer) },
+                    onPip = onEnterPip,
+                )
+                StudioStrip(
+                    vm = vm,
+                    state = state,
+                    onOpenAuto = { openName = Feature.Auto.name },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                StudioHome(
+                    vm = vm,
+                    state = state,
+                    open = open,
+                    onOpenChange = { openName = it?.name },
+                    onShareRecording = onShareRecording,
+                    onToggleCapture = onToggleCapture,
+                    onPickSfx = onPickSfx,
+                    pipAvailable = onEnterPip != null,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StudioPanelList(
+private fun StudioStrip(
     vm: StudioViewModel,
     state: StudioUiState,
-    onShareRecording: (File) -> Unit,
-    onToggleCapture: () -> Unit,
-    onPickSfx: (Int) -> Unit,
-    pipAvailable: Boolean,
+    onOpenAuto: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val captureState by vm.capture.collectAsStateWithLifecycle()
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (state.advice.isNotEmpty()) {
-                item(key = "advice") { AdviceBanners(state.advice) }
-            }
-            item(key = "engine") {
-                EnginePanel(
-                    inputs = state.inputs,
-                    outputs = state.outputs,
-                    selectedInput = state.selectedInput,
-                    selectedOutput = state.selectedOutput,
-                    status = state.status,
-                    busy = state.busy,
-                    startError = state.startError,
-                    engineError = state.engineError,
-                    recording = state.recording,
-                    suggestLowEnd = state.suggestLowEnd,
-                    probe = state.probe,
-                    info = vm.info,
-                    onSelectInput = { vm.selectInput(it) },
-                    onSelectOutput = { vm.selectOutput(it) },
-                    onToggle = {
-                        when (state.status) {
-                            EngineStatus.Running, EngineStatus.Restarting -> vm.stopEngine()
-                            EngineStatus.Error -> vm.retryEngine()
-                            else -> vm.startEngine()
-                        }
-                    },
-                    onRetry = { vm.retryEngine() },
-                    onProbe = { vm.runProbe() },
-                    onEnableLowEnd = { vm.setLowEnd(true) },
-                    onDismissLowEnd = { vm.dismissLowEndHint() },
-                )
-            }
-            item(key = "backing") {
-                BackingPanel(
-                    captureState = captureState,
-                    captureSupported = PlaybackCaptureService.isSupported,
-                    level = vm.captureLevel,
-                    recordOffset = vm.recordOffsetMs,
-                    engineRunning = state.isRunning,
-                    recordBacking = state.recordBacking,
-                    autoPip = state.autoPip,
-                    pipAvailable = pipAvailable,
-                    onToggleCapture = onToggleCapture,
-                    onRecordBacking = { vm.setRecordBacking(it) },
-                    onAutoPip = { vm.setAutoPip(it) },
-                    onOffset = { vm.setRecordOffsetMs(it) },
-                )
-            }
-            item(key = "meters") { MetersPanel(vm.meters) }
-            item(key = "presets") {
-                PresetPanel(
-                    presets = state.presets,
-                    loaded = state.presetsLoaded,
-                    activeId = state.activePresetId,
-                    notice = state.presetNotice,
-                    onApply = { vm.applyPreset(it) },
-                    onSave = { vm.savePreset(it) },
-                    onDelete = { vm.deletePreset(it) },
-                    onDismissNotice = { vm.dismissPresetNotice() },
-                )
-            }
-            item(key = "autotune") {
-                AutoTunePanel(
-                    tuner = state.tuner,
-                    followKey = state.followKey,
-                    keyShift = state.keyShift,
-                    meters = vm.meters,
-                    analysis = vm.analysis,
-                    onTuner = { vm.updateTuner(it) },
-                    onTranspose = { vm.transposeKey(it) },
-                    onScale = { vm.setScale(it) },
-                    onFollow = { vm.setFollowKey(it) },
-                    onResetKey = { vm.resetKeyDetection() },
-                )
-            }
-            item(key = "harmony") {
-                HarmonyPanel(harmony = state.harmony, onChange = { vm.updateHarmony(it) })
-            }
-            item(key = "gate") {
-                GatePanel(gate = state.gate, onChange = { vm.updateGate(it) }, meters = vm.meters)
-            }
-            item(key = "compressor") {
-                CompressorPanel(compressor = state.compressor, onChange = { vm.updateCompressor(it) })
-            }
-            item(key = "eq") {
-                EqPanel(
-                    eq = state.eq,
-                    selectedBand = state.eqBand,
-                    onChange = { vm.updateEq(it) },
-                    onSelectBand = { vm.selectEqBand(it) },
-                )
-            }
-            item(key = "reverb") {
-                ReverbPanel(reverb = state.reverb, onChange = { vm.updateReverb(it) })
-            }
-            item(key = "mixer") {
-                MixerPanel(mixer = state.mixer, onChange = { vm.updateMixer(it) })
-            }
-            item(key = "sfx") {
-                SfxPanel(
-                    custom = state.customSfx,
-                    message = state.sfxMessage,
-                    onTrigger = { vm.triggerSfx(it) },
-                    onPick = onPickSfx,
-                    onRemove = { vm.removeSfx(it) },
-                    onDismissMessage = { vm.dismissSfxMessage() },
-                )
-            }
-            item(key = "record") {
-                RecordPanel(
-                    format = state.recordFormat,
-                    recording = state.recording,
-                    recordBusy = state.recordBusy,
-                    exporting = state.exporting,
-                    canRecord = state.isRunning,
-                    recordMessage = state.recordMessage,
-                    lastRecording = state.lastRecording,
-                    info = vm.info,
-                    onFormat = { vm.setRecordFormat(it) },
-                    onToggle = { vm.toggleRecording() },
-                    onShare = onShareRecording,
-                    onDismiss = { vm.dismissRecording() },
-                )
-            }
-        }
-    }
+    KaraokeStrip(
+        status = state.status,
+        busy = state.busy,
+        tuner = state.tuner,
+        followKey = state.followKey,
+        keyShift = state.keyShift,
+        meters = vm.meters,
+        micHealth = vm.micHealth,
+        onTogglePower = { togglePower(vm, state.status) },
+        onTranspose = { vm.transposeKey(it) },
+        onOpenAuto = onOpenAuto,
+        modifier = modifier,
+    )
 }

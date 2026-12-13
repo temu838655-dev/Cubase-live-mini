@@ -225,9 +225,9 @@ private fun DetectedLine(label: String, key: DetectedKey) {
     }
 }
 
-private data class PitchUi(val note: String?, val cents: Int, val target: String?)
+internal data class PitchUi(val note: String?, val cents: Int, val target: String?)
 
-private fun toPitchUi(m: Meters): PitchUi {
+internal fun toPitchUi(m: Meters): PitchUi {
     if (m.sungMidi < 0f) return PitchUi(null, 0, null)
     val nearest = m.sungMidi.roundToInt()
     val cents = (((m.sungMidi - nearest) * 100f).roundToInt().coerceIn(-50, 50) / 2) * 2

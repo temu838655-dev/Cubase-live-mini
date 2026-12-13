@@ -1,6 +1,23 @@
 package com.cubaselive.mini.ui.youtube
 
 import android.content.ClipboardManager
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.cubaselive.mini.ui.theme.LocalLowEnd
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,26 +100,36 @@ fun YoutubePipPlayer(session: YoutubeSession, modifier: Modifier = Modifier) {
 fun YoutubePlayerSection(
     session: YoutubeSession,
     mini: Boolean,
-    playerHeight: Dp,
+    browseHeight: Dp,
+    watchHeight: Dp,
+    fill: Boolean,
     onToggleMini: () -> Unit,
     onPip: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val ui by session.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lowEnd = LocalLowEnd.current
     var pasteFailed by remember { mutableStateOf(false) }
+    var fullscreenFailed by remember { mutableStateOf(false) }
+
+    val targetHeight = if (ui.watching) watchHeight else browseHeight
+    val animatedHeight by animateDpAsState(
+        targetValue = targetHeight,
+        animationSpec = if (lowEnd) snap() else tween(280),
+        label = "player-height",
+    )
 
     Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val shape = RoundedCornerShape(18.dp)
+        val shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
         if (mini) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .height(MINI_HEIGHT),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -134,10 +161,11 @@ fun YoutubePlayerSection(
                 Text(UiText.YT_MINI_HINT, style = Studio.BodyDim, modifier = Modifier.weight(1f))
             }
         } else {
+            val size = if (fill) Modifier.weight(1f) else Modifier.height(animatedHeight)
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(playerHeight)
+                    .then(size)
                     .clip(shape)
                     .background(Color.Black)
                     .border(1.dp, Studio.Outline, shape),
@@ -177,9 +205,20 @@ fun YoutubePlayerSection(
         Row(
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!mini) {
+                StudioChip(
+                    UiText.YT_FULLSCREEN,
+                    selected = false,
+                    onClick = {
+                        fullscreenFailed = false
+                        session.enterFullscreen { fullscreenFailed = true }
+                    },
+                )
+            }
             StudioChip(if (mini) UiText.YT_EXPAND else UiText.YT_MINI, selected = mini, onClick = onToggleMini)
             if (onPip != null) StudioChip(UiText.YT_PIP, selected = false, onClick = onPip)
             StudioChip(UiText.YT_BACK, selected = false, onClick = { session.goBack() }, enabled = ui.canGoBack)
@@ -198,9 +237,69 @@ fun YoutubePlayerSection(
                 tone = Tone.Warning,
                 actionLabel = UiText.DISMISS,
                 onAction = { pasteFailed = false },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        if (fullscreenFailed) {
+            InlineMessage(
+                text = UiText.YT_FULLSCREEN_FAILED,
+                tone = Tone.Info,
+                actionLabel = UiText.DISMISS,
+                onAction = { fullscreenFailed = false },
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
     }
+}
+
+/**
+ * The page's own full-screen video surface, forced to landscape with the system bars hidden.
+ * [overlay] draws the singer's controls on top; Back leaves full screen.
+ */
+@Composable
+fun YoutubeFullscreen(
+    session: YoutubeSession,
+    video: View,
+    overlay: @Composable BoxScope.() -> Unit,
+) {
+    val context = LocalContext.current
+    DisposableEffect(context) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val previous = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            activity?.requestedOrientation = previous
+        }
+    }
+    BackHandler { session.exitFullscreen() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        key(video) {
+            AndroidView(
+                factory = {
+                    (video.parent as? ViewGroup)?.removeView(video)
+                    video
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        overlay()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun readClipboard(context: Context): String {

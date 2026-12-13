@@ -50,13 +50,14 @@ JNI_FN(jlong, nCreate)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new Au
 JNI_FN(void, nDestroy)(JNIEnv*, jobject, jlong handle) { delete engineFrom(handle); }
 
 JNI_FN(jint, nStart)(JNIEnv*, jobject, jlong handle, jint inputId, jint outputId, jint sampleRate, jboolean lowEnd,
-                     jboolean commMic) {
+                     jboolean commMic, jint presetMode) {
   cl::EngineConfig cfg;
   cfg.inputDeviceId = inputId;
   cfg.outputDeviceId = outputId;
   cfg.sampleRate = sampleRate > 0 ? sampleRate : 48000;
   cfg.lowEndMode = lowEnd == JNI_TRUE;
   cfg.inputIsCommunication = commMic == JNI_TRUE;
+  cfg.inputPresetMode = presetMode;
   return engineFrom(handle)->start(cfg);
 }
 

@@ -57,6 +57,9 @@ class AudioEngine::Callbacks : public oboe::AudioStreamDataCallback, public oboe
   explicit Callbacks(AudioEngine* engine) : engine_(engine) {}
 
   oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) override {
+    if (stream->getDirection() == oboe::Direction::Input) {
+      return engine_->onInputReady(static_cast<const float*>(audioData), numFrames);
+    }
     return engine_->onAudioReady(stream, audioData, numFrames);
   }
 
@@ -171,10 +174,18 @@ int AudioEngine::startLocked(const EngineConfig& cfg) {
   int presetCount = 0;
   if (cfg.inputIsCommunication) {
     presets[presetCount++] = oboe::InputPreset::VoiceCommunication;
-  } else {
+  } else if (cfg.inputPresetMode == 1) {
     presets[presetCount++] = oboe::InputPreset::Unprocessed;
     presets[presetCount++] = oboe::InputPreset::VoiceRecognition;
     presets[presetCount++] = oboe::InputPreset::Generic;
+  } else if (cfg.inputPresetMode == 2) {
+    presets[presetCount++] = oboe::InputPreset::Generic;
+    presets[presetCount++] = oboe::InputPreset::VoiceRecognition;
+    presets[presetCount++] = oboe::InputPreset::Unprocessed;
+  } else {
+    presets[presetCount++] = oboe::InputPreset::VoiceRecognition;
+    presets[presetCount++] = oboe::InputPreset::Generic;
+    presets[presetCount++] = oboe::InputPreset::Unprocessed;
   }
 
   oboe::Result inResult = oboe::Result::ErrorInternal;
@@ -191,6 +202,7 @@ int AudioEngine::startLocked(const EngineConfig& cfg) {
         ->setChannelConversionAllowed(true)
         ->setInputPreset(presets[i])
         ->setDeviceId(cfg.inputDeviceId)
+        ->setDataCallback(callbacks_)
         ->setErrorCallback(callbacks_);
     inResult = inBuilder.openStream(in_);
     if (inResult == oboe::Result::OK) {
@@ -211,22 +223,21 @@ int AudioEngine::startLocked(const EngineConfig& cfg) {
   const int32_t inInitial = std::min(inBurst_ * 2, inCapacity > 0 ? inCapacity : inBurst_ * 2);
   if (inInitial > 0) in_->setBufferSizeInFrames(inInitial);
   inRaw_ = in_.get();
+  micFifo_.prepare(std::max<int32_t>(inBurst_, 64), std::max<int32_t>(outBurst_, 64), cfg.lowEndMode);
 
   // ---- engine state ----
   core_.prepare(static_cast<float>(sampleRate_));
-  drainBlocks_ = 4;
-  warmupBlocks_ = 12;
   tuneFrames_ = 0;
   tuneArmed_ = false;
   loadFrames_ = 0;
   loadMax_ = 0.0;
-  micLogFrames_ = 0;
+  micLogCooldown_ = 0;
+  loggedUnderruns_ = 0;
+  loggedOverrunFrames_ = 0;
   lastOutXRuns_ = 0;
   lastInXRuns_ = 0;
   outXRuns_.store(0);
   inXRuns_.store(0);
-  inUnderruns_.store(0);
-  inDrained_.store(0);
   callbackCount_.store(0);
   cpuLoad_.store(0.0f);
 
@@ -328,66 +339,35 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
   }
 
   callbackCount_.fetch_add(1, std::memory_order_relaxed);
+  if (micLogCooldown_ > 0) micLogCooldown_ -= numFrames;
+  logMicEvents();
   tuneBuffer(stream, numFrames);
   trackLoad(startNs, numFrames);
   return oboe::DataCallbackResult::Continue;
 }
 
+oboe::DataCallbackResult AudioEngine::onInputReady(const float* audioData, int32_t numFrames) {
+  micFifo_.write(audioData, numFrames);
+  return oboe::DataCallbackResult::Continue;
+}
+
 void AudioEngine::readMic(float* dst, int frames) {
-  oboe::AudioStream* in = inRaw_;
-  if (in == nullptr) {
-    std::memset(dst, 0, sizeof(float) * static_cast<size_t>(frames));
-    return;
+  micFifo_.read(dst, frames);
+}
+
+void AudioEngine::logMicEvents() {
+  const int64_t under = micFifo_.underruns();
+  const int64_t over = micFifo_.overrunFrames();
+  if (under == loggedUnderruns_ && over == loggedOverrunFrames_) return;
+  if (micLogCooldown_ > 0) return;  // at most one line per second
+  micLogCooldown_ = sampleRate_;
+  if (under != loggedUnderruns_) {
+    loggedUnderruns_ = under;
+    EngineLogger::instance().logRt(RtEvent::InputUnderrun, under);
   }
-
-  // The first callbacks: throw away anything that piled up before we started consuming.
-  if (drainBlocks_ > 0) {
-    --drainBlocks_;
-    for (int guard = 0; guard < 64; ++guard) {
-      const auto r = in->read(discardBuf_, kMaxBlockFrames, 0);
-      if (r.error() != oboe::Result::OK || r.value() <= 0) break;
-    }
-  }
-
-  // Input and output clocks drift. If the mic queue is more than a few bursts deep, trim it back
-  // so the monitoring latency does not creep up.
-  const int64_t backlog = in->getFramesWritten() - in->getFramesRead();
-  const int64_t limit = static_cast<int64_t>(frames) + 3 * static_cast<int64_t>(inBurst_);
-  if (backlog > limit) {
-    int64_t toDiscard = backlog - frames - inBurst_;
-    int64_t discarded = 0;
-    for (int guard = 0; guard < 32 && toDiscard > 0; ++guard) {
-      const int chunk = static_cast<int>(std::min<int64_t>(toDiscard, kMaxBlockFrames));
-      const auto r = in->read(discardBuf_, chunk, 0);
-      if (r.error() != oboe::Result::OK || r.value() <= 0) break;
-      toDiscard -= r.value();
-      discarded += r.value();
-    }
-    if (discarded > 0) {
-      inDrained_.fetch_add(discarded, std::memory_order_relaxed);
-      EngineLogger::instance().logRt(RtEvent::InputDrain, discarded);
-    }
-  }
-
-  int got = 0;
-  const auto res = in->read(dst, frames, 0);
-  if (res.error() == oboe::Result::OK) got = res.value();
-  if (got < 0) got = 0;
-
-  if (got < frames) {
-    std::memset(dst + got, 0, sizeof(float) * static_cast<size_t>(frames - got));
-    if (warmupBlocks_ > 0) {
-      --warmupBlocks_;
-    } else {
-      const int64_t total = inUnderruns_.fetch_add(1, std::memory_order_relaxed) + 1;
-      micLogFrames_ -= frames;
-      if (micLogFrames_ <= 0) {
-        micLogFrames_ = sampleRate_;  // at most one log line per second
-        EngineLogger::instance().logRt(RtEvent::InputUnderrun, total);
-      }
-    }
-  } else if (warmupBlocks_ > 0) {
-    --warmupBlocks_;
+  if (over != loggedOverrunFrames_) {
+    EngineLogger::instance().logRt(RtEvent::InputDrain, over - loggedOverrunFrames_);
+    loggedOverrunFrames_ = over;
   }
 }
 
@@ -484,8 +464,8 @@ void AudioEngine::fillInfo(double* out, int size) {
   out[info::kBackingUnderruns] = static_cast<double>(core_.stats().backingUnderruns.load());
   out[info::kOutXRuns] = outXRuns_.load();
   out[info::kInXRuns] = inXRuns_.load();
-  out[info::kInUnderruns] = static_cast<double>(inUnderruns_.load());
-  out[info::kInDrained] = static_cast<double>(inDrained_.load());
+  out[info::kInUnderruns] = static_cast<double>(micFifo_.underruns());
+  out[info::kInDrained] = static_cast<double>(micFifo_.overrunFrames());
   out[info::kCallbacks] = static_cast<double>(callbackCount_.load());
   out[info::kCpuLoad] = cpuLoad_.load();
   out[info::kInPreset] = inPresetUsed_;

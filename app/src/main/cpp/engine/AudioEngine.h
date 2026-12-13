@@ -9,6 +9,7 @@
 #include <oboe/Oboe.h>
 
 #include "engine/EngineCore.h"
+#include "engine/MicFifo.h"
 
 namespace cl {
 
@@ -19,6 +20,8 @@ struct EngineConfig {
   bool lowEndMode = false;
   /** Bluetooth SCO / BLE headset mic: needs the voice-communication input preset. */
   bool inputIsCommunication = false;
+  /** Order in which input presets are tried: 0 voice-recognition first, 1 unprocessed first, 2 generic first. */
+  int32_t inputPresetMode = 0;
 };
 
 enum class EngineState : int32_t {
@@ -79,13 +82,13 @@ enum Index : int {
 /**
  * Owns the two Oboe streams and drives EngineCore from the output callback (full duplex):
  *
- *   input stream  (mono, non-callback)  --read(timeout 0)-->  \
+ *   input stream  (mono, callback) --> MicFifo (elastic) -->  \
  *                                                              > output callback -> EngineCore -> output
  *   output stream (stereo, low latency)  <----- master clock  /
  *
- * The output callback is the clock; each callback pulls exactly as many mic frames as it must
- * produce. Backlog beyond a few bursts (the two clocks drift) is discarded so latency never grows.
- * The output buffer is grown one burst at a time whenever an XRun is detected.
+ * The output callback is the clock. The microphone has its own callback that only writes into MicFifo;
+ * the FIFO hides the burst-size mismatch and the clock drift between the streams, so the voice path
+ * always gets complete blocks. The output buffer is grown one burst at a time whenever an XRun is seen.
  */
 class AudioEngine {
  public:
@@ -112,6 +115,7 @@ class AudioEngine {
   class Callbacks;
 
   oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames);
+  oboe::DataCallbackResult onInputReady(const float* audioData, int32_t numFrames);
   void onStreamError(oboe::AudioStream* stream, oboe::Result error);
 
   int startLocked(const EngineConfig& config);
@@ -120,6 +124,7 @@ class AudioEngine {
   void logStreamSummaryLocked();
 
   void readMic(float* dst, int frames);
+  void logMicEvents();
   void tuneBuffer(oboe::AudioStream* out, int frames);
   void trackLoad(int64_t startNs, int frames);
   void setLastError(const std::string& message);
@@ -152,23 +157,21 @@ class AudioEngine {
 
   // Audio-thread state.
   float micBuf_[kMaxBlockFrames] = {};
-  float discardBuf_[kMaxBlockFrames] = {};
   float stereoTmp_[kMaxBlockFrames * 2] = {};
-  int drainBlocks_ = 0;
-  int warmupBlocks_ = 0;
+  MicFifo micFifo_;
+  int64_t loggedUnderruns_ = 0;
+  int64_t loggedOverrunFrames_ = 0;
+  int32_t micLogCooldown_ = 0;
   int32_t tuneFrames_ = 0;
   bool tuneArmed_ = false;
   int32_t lastOutXRuns_ = 0;
   int32_t lastInXRuns_ = 0;
   int32_t loadFrames_ = 0;
   double loadMax_ = 0.0;
-  int32_t micLogFrames_ = 0;
 
   // Counters read by the UI thread.
   std::atomic<int32_t> outXRuns_{0};
   std::atomic<int32_t> inXRuns_{0};
-  std::atomic<int64_t> inUnderruns_{0};
-  std::atomic<int64_t> inDrained_{0};
   std::atomic<int64_t> callbackCount_{0};
   std::atomic<float> cpuLoad_{0.0f};
 };

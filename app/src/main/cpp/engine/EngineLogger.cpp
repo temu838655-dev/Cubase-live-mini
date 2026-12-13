@@ -162,12 +162,12 @@ void EngineLogger::drainRtLocked() {
                       static_cast<long long>(rec.a), static_cast<long long>(rec.b));
         break;
       case RtEvent::InputUnderrun:
-        std::snprintf(message, sizeof(message), "Mic underrun (read returned fewer frames): total=%lld",
+        std::snprintf(message, sizeof(message), "Mic FIFO ran dry, refilling: total=%lld",
                       static_cast<long long>(rec.a));
         break;
       case RtEvent::InputDrain:
         level = LogLevel::Info;
-        std::snprintf(message, sizeof(message), "Mic backlog trimmed: %lld frames discarded",
+        std::snprintf(message, sizeof(message), "Mic FIFO ran ahead, trimmed: %lld frames",
                       static_cast<long long>(rec.a));
         break;
       case RtEvent::BackingUnderrun:

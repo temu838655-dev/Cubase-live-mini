@@ -24,6 +24,7 @@ object NativeBridge {
         sampleRate: Int,
         lowEnd: Boolean,
         commMic: Boolean,
+        presetMode: Int,
     ): Int
 
     external fun nStop(handle: Long)
