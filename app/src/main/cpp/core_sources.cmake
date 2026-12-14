@@ -13,6 +13,7 @@ set(CL_CORE_SOURCES
     ${CL_CORE_DIR}/dsp/PitchDetector.cpp
     ${CL_CORE_DIR}/dsp/Reverb.cpp
     ${CL_CORE_DIR}/dsp/SfxBank.cpp
+    ${CL_CORE_DIR}/dsp/SfxLive.cpp
     ${CL_CORE_DIR}/dsp/Tuner.cpp
     ${CL_CORE_DIR}/engine/EngineCore.cpp
     ${CL_CORE_DIR}/engine/EngineLogger.cpp

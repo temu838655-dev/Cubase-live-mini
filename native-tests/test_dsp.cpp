@@ -13,6 +13,7 @@
 #include "dsp/Eq.h"
 #include "dsp/Fft.h"
 #include "dsp/Harmony.h"
+#include "dsp/InputAgc.h"
 #include "dsp/KeyEstimator.h"
 #include "dsp/PitchDetector.h"
 #include "dsp/PitchShifter.h"
@@ -843,6 +844,7 @@ void testReverb() {
 void testEngineIntegration() {
   std::puts("EngineCore with the new blocks");
   cl::EngineCore core;
+  core.setMixerParam(cl::EngineCore::kAgcOn, 0.0f);
   core.prepare(kSr);
   core.chain().setEnabled(cl::kSlotGate, false);
   core.chain().setEnabled(cl::kSlotCompressor, false);
@@ -976,6 +978,140 @@ void testCpuBudgetFullRack() {
   CHECK(perBlockUs < budgetUs * 0.25);
 }
 
+
+// ---------------------------------------------------------------------------------------------
+float peakOf(const std::vector<float>& v, size_t from, size_t to) {
+  float p = 0.0f;
+  for (size_t i = from; i < to && i < v.size(); ++i) p = std::max(p, std::fabs(v[i]));
+  return p;
+}
+
+void runAgc(cl::InputAgc& agc, std::vector<float>* x) {
+  for (size_t i = 0; i < x->size(); i += 192) {
+    const int n = static_cast<int>(std::min<size_t>(192, x->size() - i));
+    agc.process(x->data() + i, n);
+  }
+}
+
+void testInputAgc() {
+  std::puts("Input AGC");
+  const size_t sec = static_cast<size_t>(kSr);
+
+  {  // A quiet singer (peaks about -40 dBFS) is brought up to about -12 dBFS.
+    cl::InputAgc agc;
+    agc.configure(true, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> x = voice(262.0, 0.01f, 6 * 48000, 5.0);
+    runAgc(agc, &x);
+    const float late = peakOf(x, 4 * sec, 6 * sec);
+    std::printf("  quiet voice: late peak %.1f dBFS, gain %.1f dB\n", static_cast<double>(cl::linToDb(late)),
+                static_cast<double>(agc.gainDb()));
+    CHECK(late > cl::dbToLin(-16.0f));
+    CHECK(late < cl::dbToLin(-8.0f));
+    CHECK(agc.gainDb() <= 30.5f);
+  }
+  {  // A hot mic is brought down.
+    cl::InputAgc agc;
+    agc.configure(true, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> x = voice(262.0, 0.8f, 5 * 48000, 5.0);
+    runAgc(agc, &x);
+    const float late = peakOf(x, 3 * sec, 5 * sec);
+    CHECK(late < cl::dbToLin(-7.0f));
+    CHECK(late > cl::dbToLin(-17.0f));
+    CHECK(agc.gainDb() < 0.0f);
+  }
+  {  // The maximum gain is respected: a very faint voice is lifted by no more than the limit.
+    cl::InputAgc agc;
+    agc.configure(true, 12.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> x = voice(262.0, 0.004f, 6 * 48000, 5.0);
+    runAgc(agc, &x);
+    CHECK(agc.gainDb() <= 12.5f);
+    CHECK(peakOf(x, 4 * sec, 6 * sec) < cl::dbToLin(-12.0f));
+  }
+  {  // Room noise at -70 dBFS is never pumped up: the gain stays at or below its resting value.
+    cl::InputAgc agc;
+    agc.configure(true, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> d(-1.0f, 1.0f);
+    std::vector<float> x(static_cast<size_t>(20 * 48000));
+    for (float& v : x) v = 0.0003f * d(rng);
+    runAgc(agc, &x);
+    std::printf("  noise only: gain %.1f dB\n", static_cast<double>(agc.gainDb()));
+    CHECK(agc.gainDb() <= 6.5f);
+    CHECK(peakOf(x, 0, x.size()) < 0.01f);
+  }
+  {  // After a long pause the gain relaxes towards the resting value instead of staying at maximum.
+    cl::InputAgc agc;
+    agc.configure(true, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> talk = voice(262.0, 0.01f, 5 * 48000, 5.0);
+    runAgc(agc, &talk);
+    const float busy = agc.gainDb();
+    std::vector<float> pause(static_cast<size_t>(20 * 48000), 0.0f);
+    runAgc(agc, &pause);
+    std::printf("  gain %.1f dB while singing, %.1f dB after a long pause\n", static_cast<double>(busy),
+                static_cast<double>(agc.gainDb()));
+    CHECK(busy > 15.0f);
+    CHECK(agc.gainDb() < busy - 6.0f);
+    CHECK(agc.gainDb() >= 5.0f);
+  }
+  {  // A sudden loud burst never clips the output.
+    cl::InputAgc agc;
+    agc.configure(true, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> x = voice(262.0, 0.01f, 3 * 48000, 5.0);
+    for (size_t i = 2 * sec; i < 2 * sec + 4800; ++i) x[i] = 0.9f * std::sin(0.3f * static_cast<float>(i));
+    runAgc(agc, &x);
+    bool finite = true;
+    for (float v : x) finite = finite && std::isfinite(v);
+    CHECK(finite);
+    CHECK(peakOf(x, 2 * sec, 2 * sec + 4800) < 0.75f);
+  }
+  {  // Switched off, the stage is transparent once its gain has settled.
+    cl::InputAgc agc;
+    agc.configure(false, 30.0f, -12.0f);
+    agc.prepare(kSr);
+    std::vector<float> x = voice(262.0, 0.05f, 48000, 5.0);
+    const std::vector<float> ref = x;
+    runAgc(agc, &x);
+    bool same = true;
+    for (size_t i = 0; i < x.size(); ++i) same = same && std::fabs(x[i] - ref[i]) < 1e-6f;
+    CHECK(same);
+    CHECK_NEAR(agc.gainDb(), 0.0f, 0.01f);
+  }
+  {  // Inside the engine: a quiet mic reaches the output at a healthy level, and the meters report it.
+    cl::EngineCore core;
+    core.prepare(kSr);
+    core.chain().setEnabled(cl::kSlotGate, false);
+    core.chain().setEnabled(cl::kSlotCompressor, false);
+    core.setMixerParam(cl::EngineCore::kMonitorOn, 1.0f);
+    const std::vector<float> mic = voice(262.0, 0.01f, 6 * 48000, 5.0);
+    std::vector<float> out(192 * 2);
+    std::vector<float> left;
+    float m[cl::EngineCore::kMeterCount] = {};
+    for (size_t i = 0; i + 192 <= mic.size(); i += 192) {
+      core.process(mic.data() + i, out.data(), 192);
+      for (int k = 0; k < 192; ++k) left.push_back(out[static_cast<size_t>(k) * 2]);
+      if (i + 192 <= 4 * sec) core.readMeters(m);
+    }
+    core.readMeters(m);
+    std::printf("  engine: mic peak %.1f dBFS raw, %.1f dBFS after auto level, gain %.1f dB, out peak %.1f dBFS\n",
+                static_cast<double>(cl::linToDb(m[0])), static_cast<double>(cl::linToDb(m[8])), static_cast<double>(m[9]),
+                static_cast<double>(cl::linToDb(peakOf(left, 4 * sec, 6 * sec))));
+    CHECK(m[0] < 0.02f);
+    CHECK(m[8] > 0.1f);
+    CHECK(m[9] > 10.0f);
+    CHECK(peakOf(left, 4 * sec, 6 * sec) > 0.12f);
+    core.setMixerParam(cl::EngineCore::kAgcOn, 0.0f);
+    CHECK(core.getMixerParam(cl::EngineCore::kAgcOn) == 0.0f);
+    core.setMixerParam(cl::EngineCore::kAgcMaxGainDb, 99.0f);
+    CHECK(core.getMixerParam(cl::EngineCore::kAgcMaxGainDb) == 36.0f);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -991,6 +1127,7 @@ int main() {
   testReverb();
   testEngineIntegration();
   testCpuBudgetFullRack();
+  testInputAgc();
 
   std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

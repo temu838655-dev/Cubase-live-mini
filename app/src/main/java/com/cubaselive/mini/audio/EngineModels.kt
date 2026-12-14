@@ -10,8 +10,8 @@ enum class EngineStatus {
     }
 }
 
-/** Whether the microphone delivers audio: [Retrying] while another capture mode is being tried, [NoSignal] when all failed. */
-enum class MicHealth { Ok, Retrying, NoSignal }
+/** Whether the microphone delivers audio: [Retrying] while another capture mode is being tried, [NoSignal] when all failed, [Quiet] when a voice is there but too weak. */
+enum class MicHealth { Ok, Retrying, NoSignal, Quiet }
 
 enum class DeviceKind { BuiltIn, Wired, Usb, Bluetooth, Other }
 
@@ -76,6 +76,8 @@ internal object MixerId {
     const val MONITOR_ON = 5
     const val RECORD_BACKING_GAIN = 6
     const val RECORD_VOICE_GAIN = 7
+    const val AGC_ON = 8
+    const val AGC_MAX_GAIN_DB = 9
 }
 
 /** Insert-rack slot ids. Mirrors `SlotId` in DspChain.h. */
@@ -137,6 +139,9 @@ data class MixerState(
     val sfxGain: Float = 0.8f,
     val masterGain: Float = 1f,
     val monitorOn: Boolean = true,
+    /** Automatic mic level: keeps a quiet or distant voice at a healthy level. */
+    val agcOn: Boolean = true,
+    val agcMaxGainDb: Float = 30f,
 )
 
 data class Meters(
@@ -150,6 +155,10 @@ data class Meters(
     val sungMidi: Float = -1f,
     /** Note the tuner is steering towards, negative while unvoiced. */
     val targetMidi: Float = -1f,
+    /** Mic peak after the trim and the automatic level, i.e. what the effects rack hears. */
+    val micPeak: Float = 0f,
+    /** Gain the automatic level is applying right now. */
+    val agcGainDb: Float = 0f,
 )
 
 data class EngineInfo(

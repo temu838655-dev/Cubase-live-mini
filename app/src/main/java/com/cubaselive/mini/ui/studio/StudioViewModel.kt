@@ -618,7 +618,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applyAutoPlan(plan: AutoVoicePlan, style: SingerStyle) {
-        updateMixer { it.copy(inputGainDb = plan.inputGainDb) }
+        updateMixer { it.copy(inputGainDb = 0f, agcOn = true) }
         updateGate { it.copy(enabled = true, thresholdDb = plan.gateThresholdDb) }
         updateCompressor {
             it.copy(
@@ -789,6 +789,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Main thread only: the native pad queue has a single producer. */
     fun triggerSfx(slot: Int) {
         engine.triggerSfx(slot)
+    }
+
+    fun stopSfx() {
+        engine.stopSfx()
     }
 
     // ---- performance ----

@@ -11,6 +11,7 @@
 #include "dsp/DspChain.h"
 #include "dsp/Eq.h"
 #include "dsp/Harmony.h"
+#include "dsp/InputAgc.h"
 #include "dsp/Limiter.h"
 #include "dsp/NoiseGate.h"
 #include "dsp/Reverb.h"
@@ -25,7 +26,7 @@ namespace cl {
 /**
  * Everything that happens to a block of audio, with no dependency on Oboe or Android:
  *
- *   mic (mono) -> input gain -> [Gate -> Compressor -> EQ -> Tuner/Auto-Tune] -> voice
+ *   mic (mono) -> input gain -> auto level (AGC) -> [Gate -> Compressor -> EQ -> Tuner/Auto-Tune] -> voice
  *   voice bus = voice + harmony (3rd, 5th) + reverb
  *   backing (stereo, pushed from the YouTube capture) + SFX pads
  *   monitor mix -> master -> limiter -> output (stereo)
@@ -44,6 +45,8 @@ class EngineCore {
     kMonitorOn,          // 1 = hear yourself, 0 = mute the voice monitor (use on speakers to avoid feedback)
     kRecordBackingGain,  // backing level inside the recording, linear
     kRecordVoiceGain,    // voice level inside the recording, linear
+    kAgcOn,              // 1 = automatic mic level on
+    kAgcMaxGainDb,       // most gain the automatic level may add, dB
     kMixerParamCount
   };
 
@@ -51,7 +54,7 @@ class EngineCore {
 
   enum ProbeState : int { kProbeIdle = 0, kProbeCapturing = 1, kProbeDone = 2 };
 
-  static constexpr int kMeterCount = 8;
+  static constexpr int kMeterCount = 10;
   static constexpr int kAnalysisCount = 10;
 
   struct Stats {
@@ -106,9 +109,11 @@ class EngineCore {
   /**
    * out[0]=mic peak, out[1]=out L peak, out[2]=out R peak (peaks since the previous call),
    * out[3]=compressor gain reduction dB, out[4]=gate openness 0..1, out[5]=limiter reduction dB,
-   * out[6]=sung pitch as MIDI note (-1 when unvoiced), out[7]=tuner target note (-1 when unvoiced).
+   * out[6]=sung pitch as MIDI note (-1 when unvoiced), out[7]=tuner target note (-1 when unvoiced),
+   * out[8]=mic peak after input gain and the automatic level (what the rack hears),
+   * out[9]=gain of the automatic level in dB.
    */
-  void readMeters(float* out8);
+  void readMeters(float* out);
 
   /**
    * Key detection, slow-changing. out[0..4] = sung voice {valid, root 0..11, minor, score, seconds of
@@ -142,6 +147,7 @@ class EngineCore {
   Compressor* compressor_ = nullptr;
   ParametricEq* eq_ = nullptr;
   Tuner* tuner_ = nullptr;
+  InputAgc agc_;
   Harmony harmony_;
   Reverb reverb_;
   ChromaAnalyzer chroma_;
@@ -191,6 +197,7 @@ class EngineCore {
 
   // Meters (peak since last read)
   std::atomic<float> inPeak_{0.0f};
+  std::atomic<float> micPostPeak_{0.0f};
   std::atomic<float> outPeakL_{0.0f};
   std::atomic<float> outPeakR_{0.0f};
 };

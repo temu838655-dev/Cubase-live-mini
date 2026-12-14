@@ -60,7 +60,7 @@ class AudioEngineController(
 
     private val lifecycleMutex = Mutex()
     private val infoBuffer = DoubleArray(InfoIdx.COUNT)
-    private val meterBuffer = FloatArray(8)
+    private val meterBuffer = FloatArray(METER_FLOATS)
     private val analysisBuffer = FloatArray(Analysis.FLOATS)
 
     private val _info = MutableStateFlow(EngineInfo())
@@ -89,6 +89,7 @@ class AudioEngineController(
     private var presetMode = 0
     private var silentMs = 0L
     private var runningMs = 0L
+    private var quietMs = 0L
     private var rotating = false
 
     @Volatile private var lowEnd = false
@@ -132,6 +133,7 @@ class AudioEngineController(
 
     private fun resetMicWatch() {
         silentMs = 0L
+        quietMs = 0L
         runningMs = 0L
         rotating = false
         _micHealth.value = MicHealth.Ok
@@ -163,16 +165,33 @@ class AudioEngineController(
         }
     }
 
-    private fun watchMic(info: EngineInfo, inPeak: Float, stepMs: Long) {
+    private fun watchMic(info: EngineInfo, inPeak: Float, micPeak: Float, stepMs: Long) {
         if (!info.isRunning || rotating) return
         runningMs += stepMs
         if (runningMs < 1_500L) return
         if (inPeak > 1e-6f) {
             silentMs = 0L
-            if (_micHealth.value != MicHealth.Ok) _micHealth.value = MicHealth.Ok
+            val health = _micHealth.value
+            if (health == MicHealth.Retrying || health == MicHealth.NoSignal) _micHealth.value = MicHealth.Ok
+            watchLevel(micPeak, stepMs)
         } else {
             silentMs += stepMs
             if (silentMs >= 4_000L) rotateInputMode()
+        }
+    }
+
+    /** A voice that is present but weak even after the automatic level raises [QUIET_HINT_MS] of speech. */
+    private fun watchLevel(micPeak: Float, stepMs: Long) {
+        when {
+            micPeak > QUIET_CEILING -> {
+                quietMs = 0L
+                if (_micHealth.value == MicHealth.Quiet) _micHealth.value = MicHealth.Ok
+            }
+            micPeak > QUIET_FLOOR -> {
+                quietMs += stepMs
+                if (quietMs >= QUIET_HINT_MS && _micHealth.value == MicHealth.Ok) _micHealth.value = MicHealth.Quiet
+            }
+            else -> Unit
         }
     }
 
@@ -285,6 +304,8 @@ class AudioEngineController(
         NativeBridge.nSetMixer(handle, MixerId.SFX_GAIN, m.sfxGain)
         NativeBridge.nSetMixer(handle, MixerId.MASTER_GAIN, m.masterGain)
         NativeBridge.nSetMixer(handle, MixerId.MONITOR_ON, if (m.monitorOn) 1f else 0f)
+        NativeBridge.nSetMixer(handle, MixerId.AGC_ON, if (m.agcOn) 1f else 0f)
+        NativeBridge.nSetMixer(handle, MixerId.AGC_MAX_GAIN_DB, m.agcMaxGainDb)
     }
 
     /** Feeds captured backing audio (interleaved stereo float at the engine rate). Called from the capture thread. */
@@ -430,10 +451,12 @@ class AudioEngineController(
                     limiterGrDb = meterBuffer[5],
                     sungMidi = meterBuffer[6],
                     targetMidi = meterBuffer[7],
+                    micPeak = meterBuffer[8],
+                    agcGainDb = meterBuffer[9],
                 )
-                val stepMs = if (lowEnd) 100L else 33L
-                watchMic(_info.value, meterBuffer[0], stepMs)
-                val infoEvery = if (lowEnd) 3 else 8
+                val stepMs = if (lowEnd) LOW_END_POLL_MS else POLL_MS
+                watchMic(_info.value, meterBuffer[0], meterBuffer[8], stepMs)
+                val infoEvery = if (lowEnd) 3 else 4
                 if (tick % infoEvery == 0) {
                     val info = readInfo()
                     maybeAutoOffset(info)
@@ -441,7 +464,7 @@ class AudioEngineController(
                     _analysis.value = Analysis.from(analysisBuffer)
                 }
                 tick++
-                delay(if (lowEnd) 100L else 33L)
+                delay(stepMs)
             }
         }
     }
@@ -485,5 +508,11 @@ class AudioEngineController(
 
     private companion object {
         const val PROBE_DONE = 2
+        const val METER_FLOATS = 10
+        const val POLL_MS = 66L
+        const val LOW_END_POLL_MS = 100L
+        const val QUIET_FLOOR = 0.002f
+        const val QUIET_CEILING = 0.03f
+        const val QUIET_HINT_MS = 5_000L
     }
 }

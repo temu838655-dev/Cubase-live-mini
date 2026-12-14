@@ -11,6 +11,7 @@ namespace cl {
 namespace {
 constexpr size_t kBackingRingFloats = 1u << 19;   // 131072 stereo frames (~2.7 s at 48 kHz)
 constexpr size_t kBackingDelayFrames = 1u << 17;  // up to ~2.7 s of record offset at 48 kHz
+constexpr float kAgcTargetDb = -12.0f;               // sung peaks aim at this level after the auto level
 }  // namespace
 
 EngineCore::EngineCore() : backing_(kBackingRingFloats) {
@@ -35,6 +36,8 @@ EngineCore::EngineCore() : backing_(kBackingRingFloats) {
   mix_[kMonitorOn].set(1.0f);
   mix_[kRecordBackingGain].set(1.0f);
   mix_[kRecordVoiceGain].set(1.0f);
+  mix_[kAgcOn].set(1.0f);
+  mix_[kAgcMaxGainDb].set(30.0f);
 
   backingDelay_.assign(kBackingDelayFrames * 2, 0.0f);
   backingDelayMask_ = kBackingDelayFrames - 1;
@@ -57,6 +60,8 @@ void EngineCore::prepare(float sampleRate) {
   sampleRate_ = sampleRate;
   smoothCoef_ = msToCoef(15.0f, sampleRate);
   chain_.prepare(sampleRate, kMaxBlockFrames);
+  agc_.configure(mix_[kAgcOn].get() >= 0.5f, mix_[kAgcMaxGainDb].get(), kAgcTargetDb);
+  agc_.prepare(sampleRate);
   harmony_.prepare(sampleRate, kMaxBlockFrames);
   reverb_.prepare(sampleRate);
   chroma_.prepare(sampleRate);
@@ -83,7 +88,9 @@ void EngineCore::setMixerParam(int id, float v) {
   if (id < 0 || id >= kMixerParamCount) return;
   switch (id) {
     case kInputGainDb: v = clampf(v, -24.0f, 24.0f); break;
-    case kMonitorOn: v = v >= 0.5f ? 1.0f : 0.0f; break;
+    case kMonitorOn:
+    case kAgcOn: v = v >= 0.5f ? 1.0f : 0.0f; break;
+    case kAgcMaxGainDb: v = clampf(v, 0.0f, 36.0f); break;
     default: v = clampf(v, 0.0f, 2.0f); break;
   }
   mix_[id].set(v);
@@ -265,6 +272,11 @@ void EngineCore::processChunk(const float* mic, float* out, int n) {
     voice_[static_cast<size_t>(i)] = s * inGain_.next(smoothCoef_);
   }
   raisePeak(inPeak_, peakIn);
+  agc_.configure(mix_[kAgcOn].get() >= 0.5f, mix_[kAgcMaxGainDb].get(), kAgcTargetDb);
+  agc_.process(voice_.data(), n);
+  float peakPost = 0.0f;
+  for (int i = 0; i < n; ++i) peakPost = std::max(peakPost, std::fabs(voice_[static_cast<size_t>(i)]));
+  raisePeak(micPostPeak_, peakPost);
   chain_.process(voice_.data(), n);
 
   // ---- harmony + reverb (voice bus) ----
@@ -363,6 +375,8 @@ void EngineCore::readMeters(float* out) {
   out[5] = limiter_.gainReductionDb();
   out[6] = tuner_->detectedMidi();
   out[7] = tuner_->targetMidi();
+  out[8] = micPostPeak_.exchange(0.0f, std::memory_order_relaxed);
+  out[9] = agc_.gainDb();
 }
 
 }  // namespace cl

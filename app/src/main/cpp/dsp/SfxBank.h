@@ -10,17 +10,23 @@
 namespace cl {
 
 /**
- * Sound-effect pad bank. Slots 0..7 hold built-in sounds synthesised at the engine sample rate
- * (no asset files needed); slots 8..15 are free for sounds loaded from the app (e.g. a laugh).
+ * Sound-effect pad bank. Slots 0..7 (drums, horns, clap) and 16..31 (live-stream pads: laughs,
+ * crowd reactions, game-show stings) hold built-in sounds synthesised at the engine sample rate
+ * (no asset files needed); slots 8..15 are free for sounds loaded from the app.
  *
  * Threading: loadPcm() and prepare() are non-realtime. trigger() must always be called from the
  * same thread (the UI thread). render() runs on the audio thread and never allocates or locks.
  */
 class SfxBank {
  public:
-  static constexpr int kSlots = 16;
-  static constexpr int kBuiltinSlots = 8;
+  static constexpr int kSlots = 32;
+  static constexpr int kCustomFirst = 8;
+  static constexpr int kCustomLast = 15;
+  static constexpr int kBuiltinCount = 24;
   static constexpr int kVoices = 16;
+
+  static constexpr bool isCustom(int slot) { return slot >= kCustomFirst && slot <= kCustomLast; }
+  static constexpr bool isBuiltin(int slot) { return slot >= 0 && slot < kSlots && !isCustom(slot); }
 
   enum Builtin : int {
     kClap = 0,
@@ -31,6 +37,22 @@ class SfxBank {
     kWhistle,
     kBell,
     kLaser,
+    kLaugh = 16,
+    kCrowdLaugh,
+    kCheer,
+    kOoh,
+    kAww,
+    kBoo,
+    kRimshot,
+    kSadTrombone,
+    kDing,
+    kBuzzer,
+    kTaDa,
+    kSlideWhistle,
+    kDrumRoll,
+    kSting,
+    kSiren,
+    kBoing,
   };
 
   SfxBank();
@@ -38,10 +60,13 @@ class SfxBank {
   /** (Re)synthesises the built-in sounds when the sample rate changed. */
   void prepare(float sampleRate);
 
-  /** Stores a sound (any channel count / rate) in a slot, converted to stereo at the engine rate. */
+  /** Stores a sound (any channel count / rate) in a custom slot 8..15, converted to stereo at the engine rate. */
   bool loadPcm(int slot, const float* interleaved, int frames, int channels, int sourceRate);
 
   bool hasSample(int slot) const;
+
+  /** Length of the sound in a slot in frames at the engine rate, 0 when the slot is empty. */
+  int sampleFrames(int slot) const;
 
   void trigger(int slot, float gain);
   void stopAll();

@@ -659,6 +659,7 @@ struct Rig {
   int block = 192;
 
   Rig() {
+    core.setMixerParam(cl::EngineCore::kAgcOn, 0.0f);
     core.prepare(kSr);
     core.chain().setEnabled(cl::kSlotGate, false);
     core.chain().setEnabled(cl::kSlotCompressor, false);
@@ -766,14 +767,40 @@ void testCoreSfx() {
   for (float s : rig.outL) finite = finite && std::isfinite(s) && std::fabs(s) <= 1.0f;
   CHECK(finite);
 
-  // Every built-in sound exists and is audible.
-  for (int slot = 0; slot < cl::SfxBank::kBuiltinSlots; ++slot) {
-    Rig r2;
-    r2.core.setMixerParam(cl::EngineCore::kMonitorOn, 0.0f);
-    CHECK(r2.core.sfx().hasSample(slot));
-    r2.core.sfx().trigger(slot, 1.0f);
-    r2.run(std::vector<float>(24000, 0.0f));
-    CHECK(peakOf(r2.outL, 0, r2.outL.size()) > 0.05f);
+  // Every built-in sound exists and is audible; custom slots start empty.
+  {
+    cl::SfxBank bank;
+    bank.prepare(48000.0f);
+    std::vector<float> block(2 * 512);
+    int builtins = 0;
+    for (int slot = 0; slot < cl::SfxBank::kSlots; ++slot) {
+      if (!cl::SfxBank::isBuiltin(slot)) {
+        CHECK(!bank.hasSample(slot));
+        continue;
+      }
+      ++builtins;
+      CHECK(bank.hasSample(slot));
+      CHECK(bank.sampleFrames(slot) > 0);
+      bank.trigger(slot, 1.0f);
+      float peak = 0.0f;
+      for (int i = 0; i < 48; ++i) {
+        bank.render(block.data(), 512);
+        for (float v : block) peak = std::max(peak, std::fabs(v));
+      }
+      CHECK(peak > 0.05f);
+      bank.stopAll();
+      bank.render(block.data(), 512);
+    }
+    CHECK(builtins == cl::SfxBank::kBuiltinCount);
+  }
+
+  // The new live-stream pads also come out of the whole engine.
+  for (int slot : {static_cast<int>(cl::SfxBank::kLaugh), static_cast<int>(cl::SfxBank::kCheer)}) {
+    Rig live;
+    live.core.setMixerParam(cl::EngineCore::kMonitorOn, 0.0f);
+    live.core.sfx().trigger(slot, 1.0f);
+    live.run(std::vector<float>(24000, 0.0f));
+    CHECK(peakOf(live.outL, 0, live.outL.size()) > 0.05f);
   }
 
   // A user sound at another sample rate is resampled to the engine rate.
@@ -782,10 +809,120 @@ void testCoreSfx() {
   std::vector<float> pcm(2400, 0.0f);
   pcm[0] = 1.0f;
   CHECK(user.core.sfx().loadPcm(9, pcm.data(), 2400, 1, 24000));
-  CHECK(!user.core.sfx().loadPcm(20, pcm.data(), 2400, 1, 24000));
+  CHECK(!user.core.sfx().loadPcm(40, pcm.data(), 2400, 1, 24000));
+  CHECK(!user.core.sfx().loadPcm(20, pcm.data(), 2400, 1, 24000));  // built-in live pads are protected
+  CHECK(!user.core.sfx().loadPcm(0, pcm.data(), 2400, 1, 24000));
   user.core.sfx().trigger(9, 1.0f);
   user.run(std::vector<float>(4800, 0.0f));
   CHECK(peakOf(user.outL, 0, 200) > 0.1f);
+}
+
+std::vector<float> renderSlot(cl::SfxBank& bank, int slot) {
+  const int frames = bank.sampleFrames(slot);
+  std::vector<float> out(static_cast<size_t>(frames) * 2, 0.0f);
+  bank.stopAll();
+  std::vector<float> flush(2 * 64);
+  bank.render(flush.data(), 64);
+  bank.trigger(slot, 1.0f);
+  int done = 0;
+  while (done < frames) {
+    const int n = std::min(480, frames - done);
+    bank.render(out.data() + static_cast<size_t>(done) * 2, n);
+    done += n;
+  }
+  return out;
+}
+
+int countBursts(const std::vector<float>& stereo, int sampleRate, float fraction) {
+  const int hop = sampleRate / 100;
+  std::vector<float> env;
+  for (size_t i = 0; i + static_cast<size_t>(hop) * 2 <= stereo.size(); i += static_cast<size_t>(hop) * 2) {
+    double sum = 0.0;
+    for (int k = 0; k < hop; ++k) sum += static_cast<double>(stereo[i + static_cast<size_t>(k) * 2]) * stereo[i + static_cast<size_t>(k) * 2];
+    env.push_back(static_cast<float>(std::sqrt(sum / hop)));
+  }
+  float mx = 0.0f;
+  for (float e : env) mx = std::max(mx, e);
+  int bursts = 0;
+  bool above = false;
+  for (float e : env) {
+    const bool now = e > fraction * mx;
+    if (now && !above) ++bursts;
+    above = now;
+  }
+  return bursts;
+}
+
+void testLiveSfxPads() {
+  std::puts("Live-stream pads");
+  cl::SfxBank bank;
+  bank.prepare(48000.0f);
+  const int sr = 48000;
+
+  for (int slot = cl::SfxBank::kLaugh; slot < cl::SfxBank::kSlots; ++slot) {
+    CHECK(bank.hasSample(slot));
+    const int frames = bank.sampleFrames(slot);
+    CHECK(frames >= sr / 2 && frames <= 4 * sr);
+    const std::vector<float> pcm = renderSlot(bank, slot);
+    bool finite = true;
+    float peak = 0.0f;
+    double sum = 0.0;
+    for (float v : pcm) {
+      finite = finite && std::isfinite(v);
+      peak = std::max(peak, std::fabs(v));
+      sum += v;
+    }
+    CHECK(finite);
+    CHECK(peak > 0.1f && peak <= 0.95f);
+    CHECK(std::fabs(sum / static_cast<double>(pcm.size())) < 0.01);
+    // No hard cut at the end of a sound.
+    float tail = 0.0f;
+    for (size_t i = pcm.size() - 96; i < pcm.size(); ++i) tail = std::max(tail, std::fabs(pcm[i]));
+    CHECK(tail < 0.01f);
+  }
+
+  // A laugh is a run of separate "ha" syllables; the crowd version is a longer, denser sound.
+  const std::vector<float> laugh = renderSlot(bank, cl::SfxBank::kLaugh);
+  const int syllables = countBursts(laugh, sr, 0.35f);
+  CHECK(syllables >= 5 && syllables <= 8);
+  CHECK(bank.sampleFrames(cl::SfxBank::kCrowdLaugh) > bank.sampleFrames(cl::SfxBank::kLaugh));
+  CHECK(bank.sampleFrames(cl::SfxBank::kApplause) >= 3 * sr);
+
+  // A drum roll builds up: the last second before the crash is louder than the first.
+  const std::vector<float> roll = renderSlot(bank, cl::SfxBank::kDrumRoll);
+  CHECK(peakOf(roll, static_cast<size_t>(sr) * 2, static_cast<size_t>(sr) * 3 + sr / 5 * 2) >
+        peakOf(roll, 0, static_cast<size_t>(sr)));
+
+  // Same input, same sound, on every run.
+  cl::SfxBank again;
+  again.prepare(48000.0f);
+  bool identical = true;
+  for (int slot : {static_cast<int>(cl::SfxBank::kCrowdLaugh), static_cast<int>(cl::SfxBank::kSting), static_cast<int>(cl::SfxBank::kCheer)}) {
+    identical = identical && renderSlot(bank, slot) == renderSlot(again, slot);
+  }
+  CHECK(identical);
+
+  // Lengths follow the sample rate, so a 44.1 kHz device gets the same sounds.
+  cl::SfxBank low;
+  low.prepare(44100.0f);
+  for (int slot = cl::SfxBank::kLaugh; slot < cl::SfxBank::kSlots; ++slot) {
+    const double ratio = static_cast<double>(low.sampleFrames(slot)) / static_cast<double>(bank.sampleFrames(slot));
+    CHECK(std::fabs(ratio - 44100.0 / 48000.0) < 0.01);
+  }
+
+  // Mashing a pad never overloads the voices and never leaves the valid range.
+  cl::SfxBank mash;
+  mash.prepare(48000.0f);
+  for (int i = 0; i < 60; ++i) mash.trigger(cl::SfxBank::kLaugh + (i % 16), 2.0f);
+  mash.trigger(-1, 1.0f);
+  mash.trigger(cl::SfxBank::kSlots, 1.0f);
+  std::vector<float> block(2 * 480);
+  bool ok = true;
+  for (int i = 0; i < 400; ++i) {
+    mash.render(block.data(), 480);
+    for (float v : block) ok = ok && std::isfinite(v);
+  }
+  CHECK(ok);
 }
 
 int firstAbove(const std::vector<float>& v, float threshold) {
@@ -945,6 +1082,7 @@ int main() {
   testCoreVoicePath();
   testCoreBacking();
   testCoreSfx();
+  testLiveSfxPads();
   testCoreRecordingOffset();
   testCoreProbeLoopback();
   testLogger();

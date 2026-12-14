@@ -131,6 +131,15 @@ fun StudioScreen(
                         .windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(top = 8.dp),
                 )
+                if (state.isRunning) {
+                    FullscreenPads(
+                        onTrigger = { vm.triggerSfx(it) },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .windowInsetsPadding(WindowInsets.displayCutout)
+                            .padding(end = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -179,6 +188,12 @@ private fun StudioContent(
                         onOpenAuto = { openName = Feature.Auto.name },
                         modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                     )
+                    StudioPads(
+                        vm = vm,
+                        state = state,
+                        onOpenAll = { openName = Feature.Sfx.name },
+                        modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 4.dp),
+                    )
                     StudioHome(
                         vm = vm,
                         state = state,
@@ -210,6 +225,12 @@ private fun StudioContent(
                     state = state,
                     onOpenAuto = { openName = Feature.Auto.name },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                StudioPads(
+                    vm = vm,
+                    state = state,
+                    onOpenAll = { openName = Feature.Sfx.name },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                 )
                 StudioHome(
                     vm = vm,
@@ -245,6 +266,24 @@ private fun StudioStrip(
         onTogglePower = { togglePower(vm, state.status) },
         onTranspose = { vm.transposeKey(it) },
         onOpenAuto = onOpenAuto,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun StudioPads(
+    vm: StudioViewModel,
+    state: StudioUiState,
+    onOpenAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LivePadRow(
+        enabled = state.isRunning,
+        busy = state.busy,
+        onTrigger = { vm.triggerSfx(it) },
+        onStop = { vm.stopSfx() },
+        onOpenAll = onOpenAll,
+        onEnable = { togglePower(vm, state.status) },
         modifier = modifier,
     )
 }

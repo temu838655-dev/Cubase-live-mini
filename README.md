@@ -35,16 +35,21 @@ thêm 4 secret vào repo: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`
 | Auto giọng: nghe 8 giây rồi tự chỉnh mic, gate, nén, EQ, tông và Auto-Tune theo giọng bạn (3 kiểu: Tự nhiên, Ca sĩ, Pop) | Xong |
 | Màn chính gọn: nút nguồn mic + tông ở trên, lưới icon 3D, chạm icon nào mở trang chỉnh riêng của mục đó | Xong |
 | Thu âm thanh phát lại của YouTube để dò key nhạc nền và ghi vào bản thu | Xong (Android 10+) |
-| Mixer, pad SFX (8 âm tổng hợp sẵn + 8 pad nạp từ file, ví dụ tiếng cười), ghi WAV 16/24/32f và AAC 320 | Xong |
+| Phím live: 24 âm tổng hợp sẵn (cười, khán giả cười, pháo tay, hoan hô, ồ, tiếc quá, huuu, ba-dum-tss, kèn buồn, đúng / sai, ta-da, hồi hộp, dun dun, còi hụ, boing…) + 8 pad nạp từ file; hàng phím tắt ngay màn chính, cột phím nhỏ khi xem toàn màn hình, nút Dừng cắt mọi âm đang phát | Xong |
+| Tự tăng âm mic (AGC): nâng giọng nhỏ hoặc hát xa mic lên mức dễ nghe, tự giảm khi quá to, có thanh "Tăng tối đa" và gợi ý khi mic vẫn quá nhỏ | Xong |
+| YouTube mượt hơn trên máy yếu: ép trang phát H.264 (tránh giải mã VP9 / AV1 bằng CPU), bỏ các hiệu ứng lặp vô hạn, giảm tần suất vẽ mức mic | Xong |
+| Mixer, ghi WAV 16/24/32f và AAC 320 | Xong |
 | Chế độ máy yếu, log ẩn và nút Xuất log lỗi | Xong |
 
 Xem kiến trúc chi tiết trong [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Đã kiểm chứng gì
 
-- Test C++ trên máy host (358 kiểm tra, gồm 186 cho engine và 172 cho khối DSP): Gate, Compressor, EQ,
+- Test C++ trên máy host (568 kiểm tra, gồm 373 cho engine và 195 cho khối DSP): Gate, Compressor, EQ,
   dò cao độ, dịch cao độ, Auto-Tune, dò key, hòa âm, reverb, mixer, recorder, probe độ trễ, logger, và đệm mic `MicFifo`
-  (lệch burst 240 / 256, trôi xung nhịp, mic đứng hình, hai luồng).
+  (lệch burst 240 / 256, trôi xung nhịp, mic đứng hình, hai luồng), bộ tự tăng âm mic (giọng -40 dBFS được nâng lên -11 dBFS,
+  tiếng ồn nền không bị kéo lên quá 6,5 dB, tiếng hét đột ngột không vượt 0,75) và 16 âm phím live mới
+  (độ dài, không NaN, không DC, không bị cắt cụt cuối âm, lặp lại giống hệt giữa các lần chạy, đúng 5-8 tiếng "ha" ở tiếng cười).
   Chạy sạch với ASan + UBSan; CI chạy lại ở chế độ Release mỗi lần push.
   Số đo: Auto-Tune kéo 450 Hz về 440,4 Hz; bè 3 và bè 5 của D4 trong C major ra F4 (349,2 Hz) và A4 (440,0 Hz);
   cả chuỗi hiệu ứng tốn khoảng 4% thời gian của một block 192 mẫu trên máy build.
@@ -59,6 +64,11 @@ Xem kiến trúc chi tiết trong [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Sửa lỗi mic im lặng và tai nghe không nghe được: nguyên nhân được tìm từ log trên máy vivo V2111 (burst input 240 so với output 256, và output bị ghim vào loa ngoài).
   Bản sửa đã qua test mô phỏng và emulator, nhưng chưa nghe thử trên chính máy đó.
 - Độ chuẩn của Auto giọng (gain, gate, EQ, kiểu Auto-Tune) với giọng thật; nút Toàn màn hình với video YouTube thật.
+- Mic có đủ to chưa khi đeo tai nghe và để gần mic: bộ tự tăng âm đã qua test mô phỏng, chưa nghe thử trên máy vivo V2111.
+  Nếu vẫn nhỏ, tăng "Tăng tối đa" trong trang Âm lượng.
+- YouTube đã mượt chưa: ép H.264 và bỏ hiệu ứng lặp là cách xử lý giả thuyết về giải mã VP9 và vẽ lại liên tục; chưa đo được trên máy thật.
+- Âm thanh của 16 phím live mới là tổng hợp trong engine (không dùng file ghi âm), kiểm chứng bằng phổ và độ dài chứ chưa nghe bằng tai;
+  muốn tiếng cười thật hơn, nạp file vào 8 pad "Âm thanh của bạn".
 - Chất lượng âm thanh thật: Auto-Tune, hòa âm và reverb nghe thế nào qua tai nghe. Bài test chỉ đo tần số và mức tín hiệu.
 - Độ trễ thật của từng máy (emulator không có đường âm thanh thật), và độ chính xác của phép đo độ trễ bằng chirp.
 - Thu âm thanh YouTube trên máy thật: Android cho phép thu âm thanh của chính app, nhưng độ trễ của đường thu khác độ trễ phát,

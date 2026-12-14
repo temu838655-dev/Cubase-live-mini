@@ -13,7 +13,8 @@ app/
     cpp/
       CMakeLists.txt, core_sources.cmake
       dsp/        Common, SpscRing, Biquad, NoiseGate, Compressor, Limiter, DspChain, Eq, Scale, Fft,
-                  PitchDetector, PitchShifter, Tuner, KeyEstimator, ChromaAnalyzer, Harmony, Reverb, SfxBank
+                  PitchDetector, PitchShifter, Tuner, KeyEstimator, ChromaAnalyzer, Harmony, Reverb, InputAgc,
+                  SfxBank, SfxLive (16 âm phím live), SfxSynth (bộ tạo âm dùng chung)
       io/         WavFormat, Recorder
       engine/     EngineCore (không phụ thuộc Oboe), MicFifo (đệm mic co giãn), AudioEngine (vỏ Oboe), LatencyProbe, EngineLogger
       jni/        jni_bridge.cpp
@@ -53,7 +54,7 @@ native-tests/                     Test C++ trên máy host (cùng mã nguồn v�
         |
         v
  +--------------------- Oboe output callback (đồng hồ chủ) -----------------------------+
- |  input gain -> Gate -> Compressor -> EQ 5 băng -> Auto-Tune   (insert rack, DspChain)|
+ |  input gain -> AGC -> Gate -> Compressor -> EQ 5 băng -> Auto-Tune (insert rack)     |
  |        |                               |                                              |
  |        |                               +-- giọng khô --> Harmony (bè 3, bè 5)         |
  |        +--> voice + hòa âm + reverb (send/return) --> voice gain --+                  |
@@ -99,6 +100,13 @@ meter 10 Hz thay vì 30 Hz, tắt animation vô hạn (shimmer, đèn nhấp nh�
 Rack chèn (`DspChain`): `kSlotGate=0`, `kSlotCompressor=1`, `kSlotEq=2`, `kSlotTuner=3`. Mỗi khối bật/tắt
 độc lập, bộ xử lý được reset khi bật lại. Khe Tuner luôn chạy để phần phân tích (dò cao độ, dò key) không bị gián đoạn.
 
+- **Tự tăng âm mic (`InputAgc`)**: đứng ngay sau input gain và trước Gate, để giọng nhỏ không bị Gate cắt. Bộ dò đỉnh
+  (attack 2 ms, release 250 ms) và một bộ dò nền ồn (hạ xuống tức thì, nhích lên chậm, có trần). Gain chỉ được tăng khi
+  tín hiệu cao hơn nền ồn (tăng với hằng số 350 ms, giảm 25 ms), đứng yên 6 s khi im lặng rồi thả dần về +6 dB (τ = 4 s) để câu
+  hát kế tiếp không bị bật to. Một bộ chặn đỉnh tức thời giữ mẫu dưới 0,7. Mục tiêu -12 dBFS, tối đa +30 dB (chỉnh 0..36 dB).
+  Tham số mixer `kAgcOn = 8`, `kAgcMaxGainDb = 9`. `out[8]` của `nGetMeters` là đỉnh mic sau AGC, `out[9]` là gain AGC (dB);
+  `out[0]` vẫn là đỉnh thô trước gain, dùng cho Auto giọng và bộ canh mic im lặng. Phía Kotlin báo `MicHealth.Quiet`
+  khi đỉnh sau AGC vẫn nằm giữa 0,002 và 0,03 sau 5 s có tiếng.
 - **EQ**: 5 băng (low shelf, 3 bell, high shelf), biquad RBJ. Tham số băng `b`: `b*3 + {0 tần số, 1 gain, 2 Q}`,
   gain giới hạn ±18 dB. Chế độ Cơ bản chỉ là 3 slider Bass / Mid / Treble trỏ vào các băng 0 / 2 / 4.
 - **Dò cao độ**: YIN trên tín hiệu giảm mẫu x4 (~12 kHz), cửa sổ tích phân 384 mẫu, ngưỡng 0,20, nội suy parabol,
@@ -119,7 +127,7 @@ Rack chèn (`DspChain`): `kSlotGate=0`, `kSlotCompressor=1`, `kSlotEq=2`, `kSlot
 - **Reverb**: Freeverb stereo (8 comb + 4 allpass mỗi kênh), tín hiệu vào được chuẩn hóa theo feedback để mức ra ổn định.
   Tham số `nSetFxParam(fx 0, ...)`: enabled, size, damp, mix. Harmony dùng `fx 1`: enabled, third, fifth.
 
-JNI bổ sung: `nGetMeters` cần mảng >= 8 float (`[6]` nốt đang hát MIDI hoặc −1, `[7]` nốt đích);
+JNI bổ sung: `nGetMeters` cần mảng >= 10 float (`[6]` nốt đang hát MIDI hoặc −1, `[7]` nốt đích);
 `nGetAnalysis(handle, FloatArray(10))` trả `{valid, root, minor, score, seconds}` cho giọng rồi cho nhạc nền.
 
 ## 4. Bù độ trễ khi ghi âm
@@ -146,6 +154,10 @@ Nguồn giá trị, theo thứ tự ưu tiên:
 - **Nhạc nền khi nghe**: WebView vẫn phát ra loa / tai nghe như bình thường, nên monitor của engine để `backingGain = 0`
   (không lưu trong preset) để khỏi nghe hai lần. Bản thu thập dùng cho dò key và bus ghi âm
   (`RECORD_BACKING_GAIN`, công tắc "Ghi cả nhạc nền vào bản thu").
+- **Mượt trên máy yếu**: `H264_ONLY_JS` (kiểu h264ify) chèn ở `onPageStarted`, `onPageCommitVisible` và `onPageFinished` để trang báo không hỗ trợ
+  VP9 / AV1 (`MediaSource.isTypeSupported`, `canPlayType`, `mediaCapabilities.decodingInfo`), nên YouTube chọn H.264 mà chip giải mã bằng phần cứng.
+  Giao diện cũng không còn hoạt ảnh lặp vô hạn nằm trên WebView (vòng xung nhịp mic, chấm trạng thái), và vòng đọc mức mic chạy 66 ms
+  (100 ms ở chế độ máy yếu) thay vì 30 ms.
 - **Mini**: WebView giữ nguyên kích thước logic 384x216 dp và được thu nhỏ bằng `graphicsLayer` còn 128x72 dp để trang vẫn bố trí
   như bình thường và video vẫn phát.
 - **PiP**: `supportsPictureInPicture` trên Activity. Thoát app khi engine đang chạy, khung phát đang mở và công tắc bật thì app vào PiP
@@ -172,7 +184,16 @@ không lưu `monitorOn` và `backingGain`. 5 preset có sẵn (chỉ đọc) tro
 Áp dụng xong sẽ bật Gate, Compressor, EQ, Reverb, bật Theo key nhạc nền và Auto-Tune. Khi chưa dò được key thì thang tạm là Chromatic,
 để Auto-Tune vẫn kéo về nốt gần nhất thay vì im lặng.
 
-8 âm đầu tổng hợp sẵn trong `SfxBank`. 8 pad sau (slot 8–15) nạp từ file người dùng chọn: `SfxLibrary` chép file vào bộ nhớ riêng của app,
+`SfxBank` có 32 slot. Slot 0–7 (vỗ tay, pháo tay, trống, snare, còi hơi, còi, chuông, laser) và 16–31 (phím live) tổng hợp sẵn khi engine
+`prepare()`, không cần file âm thanh. Slot 16–31 do `SfxLive.cpp` tạo: giọng nói dùng nguồn-lọc (xung răng cưa PolyBLEP + ba bộ cộng hưởng formant + nhiễu thở),
+dùng cho tiếng cười (6 âm "ha" có chữ h thở, cao độ rơi dần), khán giả cười (8 giọng lệch tông, lệch pha, pan khác nhau), hoan hô (9 giọng + tiếng vỗ tay), ồ, tiếc quá, huuu;
+phần còn lại là trống / chũm chọe 808 (ba-dum-tss, hồi hộp), kèn đồng (kèn buồn, ta-da, dun dun dun), chuông (đúng), buzzer (sai), còi trượt, còi hụ, boing.
+Mỗi âm được đưa về cùng mức RMS (trần đỉnh 0,9) và có đuôi tắt 12 ms để không bị tiếng lách tách. Tổng hợp mất khoảng 0,1 giây trên máy host, chạy một lần mỗi tần số lấy mẫu.
+`loadPcm` chỉ nhận slot 8–15 nên không ghi đè được âm có sẵn. Phía Kotlin, `SfxCatalog` liệt kê tên, emoji và nhóm (Live & khán giả, Hài & game show, Nhạc cụ & nhịp);
+`LivePadRow` là hàng phím tắt ngay dưới thanh mic (khi engine tắt, nó là một lời nhắc bấm bật mic), `FullscreenPads` là cột phím nhỏ khi xem toàn màn hình.
+Phím phát ngay lúc chạm xuống (không đợi nhả tay) để độ trễ thấp nhất.
+
+8 pad cuối (slot 8–15) nạp từ file người dùng chọn: `SfxLibrary` chép file vào bộ nhớ riêng của app,
 `SfxDecoder` giải mã bằng MediaCodec (tối đa 15 s, chuẩn hóa đỉnh về 0,9), rồi `nSfxLoad`. Engine chỉ nhận âm khi đã chạy (cần tần số lấy mẫu),
 nên các pad được nạp lại mỗi lần engine khởi động.
 
@@ -218,5 +239,5 @@ nên các pad được nạp lại mỗi lần engine khởi động.
 
 - Thử trên nhiều máy thật để chỉnh ngưỡng xrun, kích thước buffer, độ nhạy phép đo độ trễ, và nghe thử chất lượng Auto-Tune / hòa âm.
 - Tắt tiếng monitor hoàn toàn khi người dùng muốn nghe nhạc nền qua engine (hiện nhạc nền luôn nghe trực tiếp từ WebView).
-- Pad "tiếng cười" có sẵn: hiện chỉ có khả năng nạp file của người dùng, chưa kèm file mẫu vì cần nguồn âm thanh được phép dùng.
+- Âm phím live là tổng hợp nên nghe "nhân tạo" hơn tiếng thật; muốn thật hơn cần file ghi âm có bản quyền rõ ràng (nạp qua 8 pad của người dùng).
 - Cửa sổ nổi trên mọi app (overlay) chưa làm; hiện dùng PiP của Android.

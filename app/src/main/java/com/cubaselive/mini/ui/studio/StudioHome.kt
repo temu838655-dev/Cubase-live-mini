@@ -339,7 +339,9 @@ private fun FeatureBody(
         Feature.Sfx -> SfxPanel(
             custom = state.customSfx,
             message = state.sfxMessage,
+            enabled = state.isRunning,
             onTrigger = { vm.triggerSfx(it) },
+            onStop = { vm.stopSfx() },
             onPick = onPickSfx,
             onRemove = { vm.removeSfx(it) },
             onDismissMessage = { vm.dismissSfxMessage() },

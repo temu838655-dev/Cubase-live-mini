@@ -88,7 +88,10 @@ object UiText {
 
     // Mixer
     const val PANEL_MIXER = "Mixer"
-    const val MIX_MIC = "Mic (trim)"
+    const val MIX_MIC = "Mic (chỉnh tay)"
+    const val MIX_AGC_TITLE = "Tự tăng âm mic"
+    const val MIX_AGC_SUBTITLE = "Tự nâng giọng nhỏ hoặc hát xa mic lên mức dễ nghe, giảm khi quá to"
+    const val MIX_AGC_MAX = "Tăng tối đa"
     const val MIX_VOICE = "Giọng"
     const val MIX_SFX = "Hiệu ứng"
     const val MIX_MASTER = "Master"
@@ -97,8 +100,16 @@ object UiText {
 
     // SFX
     const val PANEL_SFX = "Pad hiệu ứng"
-    val SFX_NAMES = listOf("Vỗ tay", "Hoan hô", "Trống", "Snare", "Còi hơi", "Còi", "Chuông", "Laser")
-    val SFX_EMOJI = listOf("👏", "🎉", "🥁", "🪘", "📯", "🎶", "🔔", "⚡")
+    const val SFX_CAT_LIVE = "Live & khán giả"
+    const val SFX_CAT_FUN = "Hài & game show"
+    const val SFX_CAT_MUSIC = "Nhạc cụ & nhịp"
+    const val SFX_STOP = "Dừng"
+    const val SFX_STOP_ALL = "Dừng hết"
+    const val SFX_ALL = "Tất cả"
+    const val SFX_NEEDS_ENGINE = "Bật mic ở nút nguồn thì các pad mới phát tiếng."
+    const val PADS_OFF = "Bật mic để dùng phím live: cười, vỗ tay, hoan hô…"
+    const val PADS_STARTING = "Đang bật mic…"
+    const val PADS_ENABLE = "BẬT"
 
     // Record
     const val PANEL_RECORD = "Ghi âm"
@@ -271,6 +282,7 @@ object UiText {
     const val STRIP_POWER_OFF = "Bật mic"
     const val STRIP_KEY_FOLLOW = "tự dò"
     const val STRIP_KEY_ANY = "Mọi nốt"
+    const val MIC_QUIET = "Mic hơi nhỏ. Hát sát mic hơn, hoặc bật Tự tăng âm ở mục Âm lượng."
     const val MIC_RETRYING = "Mic đang im lặng, thử chế độ thu khác…"
     const val MIC_NO_SIGNAL = "Mic không thu được tiếng. Kiểm tra quyền micro, tắt app khác đang dùng mic hoặc đổi mic ở mục Thiết bị."
     const val MIC_HEADPHONE_HINT = "Đang dùng tai nghe: nghe lại giọng sẽ không bị hú."

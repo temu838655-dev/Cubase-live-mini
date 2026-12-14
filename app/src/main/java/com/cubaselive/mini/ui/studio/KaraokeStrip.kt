@@ -1,10 +1,5 @@
 package com.cubaselive.mini.ui.studio
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,23 +141,16 @@ private fun PowerButton(status: EngineStatus, busy: Boolean, onClick: () -> Unit
 
 @Composable
 private fun PulseRing(color: Color, size: Dp) {
-    val transition = rememberInfiniteTransition(label = "power-pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "pulse-alpha",
-    )
     Box(
         Modifier
             .size(size)
-            .border(2.dp, color.copy(alpha = alpha), CircleShape),
+            .border(2.dp, color.copy(alpha = 0.5f), CircleShape),
     )
 }
 
 @Composable
 private fun MicMeter(meters: StateFlow<Meters>) {
-    val flow = remember(meters) { meters.map { it.inPeak }.distinctUntilChanged() }
+    val flow = remember(meters) { meters.map { it.micPeak }.distinctUntilChanged() }
     val level by flow.collectAsStateWithLifecycle(initialValue = 0f)
     LevelMeter(level = level, label = UiText.STRIP_MIC, segments = 24)
 }
@@ -174,6 +162,7 @@ private fun MicHint(status: EngineStatus, micHealth: StateFlow<MicHealth>) {
         status == EngineStatus.Stopped -> UiText.STRIP_HINT_OFF to Studio.TextSecondary
         health == MicHealth.NoSignal -> UiText.MIC_NO_SIGNAL to Studio.Danger
         health == MicHealth.Retrying -> UiText.MIC_RETRYING to Studio.Warning
+        health == MicHealth.Quiet -> UiText.MIC_QUIET to Studio.Warning
         else -> "" to Studio.TextSecondary
     }
     if (text.isNotEmpty()) {

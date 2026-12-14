@@ -115,6 +115,8 @@ object PresetCodec {
             put("voiceGain", r.mixer.voiceGain.toDouble())
             put("sfxGain", r.mixer.sfxGain.toDouble())
             put("masterGain", r.mixer.masterGain.toDouble())
+            put("agcOn", r.mixer.agcOn)
+            put("agcMaxGainDb", r.mixer.agcMaxGainDb.toDouble())
         })
     }
 
@@ -203,6 +205,8 @@ object PresetCodec {
                 voiceGain = m.f("voiceGain", d.voiceGain, 0f, 2f),
                 sfxGain = m.f("sfxGain", d.sfxGain, 0f, 2f),
                 masterGain = m.f("masterGain", d.masterGain, 0f, 2f),
+                agcOn = m.optBoolean("agcOn", d.agcOn),
+                agcMaxGainDb = m.f("agcMaxGainDb", d.agcMaxGainDb, 0f, 36f),
             )
         } ?: base.mixer
 

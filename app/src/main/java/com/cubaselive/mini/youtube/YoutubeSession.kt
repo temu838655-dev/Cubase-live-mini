@@ -161,10 +161,16 @@ class YoutubeSession(private val app: Application) {
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                view.evaluateJavascript(H264_ONLY_JS, null)
                 _ui.update { it.copy(loading = true, error = null) }
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                view.evaluateJavascript(H264_ONLY_JS, null)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
+                view.evaluateJavascript(H264_ONLY_JS, null)
                 _ui.update {
                     it.copy(loading = false, ready = true, canGoBack = view.canGoBack(), watching = isWatchUrl(url))
                 }
@@ -209,6 +215,39 @@ class YoutubeSession(private val app: Application) {
 
     companion object {
         const val HOME_URL = "https://m.youtube.com/"
+
+        /**
+         * Makes the page report that it cannot decode VP9 or AV1, so YouTube serves H.264. Most phones have a
+         * hardware H.264 decoder but decode VP9 / AV1 on the CPU, which is what makes video stutter.
+         */
+        private const val H264_ONLY_JS = """
+            (function () {
+              if (window.__clH264) return;
+              window.__clH264 = 1;
+              var bad = /(vp0?9|av0?1)/i;
+              try {
+                var ms = window.MediaSource || window.WebKitMediaSource;
+                if (ms && ms.isTypeSupported) {
+                  var orig = ms.isTypeSupported.bind(ms);
+                  ms.isTypeSupported = function (t) { return bad.test(String(t)) ? false : orig(t); };
+                }
+                var proto = HTMLMediaElement.prototype;
+                var can = proto.canPlayType;
+                proto.canPlayType = function (t) { return bad.test(String(t)) ? '' : can.call(this, t); };
+                var mc = navigator.mediaCapabilities;
+                if (mc && mc.decodingInfo) {
+                  var info = mc.decodingInfo.bind(mc);
+                  mc.decodingInfo = function (cfg) {
+                    var t = cfg && cfg.video && cfg.video.contentType;
+                    if (t && bad.test(String(t))) {
+                      return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
+                    }
+                    return info(cfg);
+                  };
+                }
+              } catch (e) {}
+            })();
+        """
 
         /** Finds YouTube's full-screen button and returns its centre as "x,y" in CSS pixels, or "none". */
         private const val FULLSCREEN_BUTTON_JS = """

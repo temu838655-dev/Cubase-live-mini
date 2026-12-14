@@ -5,40 +5,16 @@
 
 #include "dsp/Biquad.h"
 #include "dsp/Common.h"
+#include "dsp/SfxLive.h"
+#include "dsp/SfxSynth.h"
 
 namespace cl {
 
 namespace {
 
-/** Deterministic noise so the built-in sounds are identical on every run. */
-class Rng {
- public:
-  explicit Rng(uint32_t seed) : s_(seed ? seed : 1u) {}
-  float bipolar() {
-    s_ ^= s_ << 13;
-    s_ ^= s_ >> 17;
-    s_ ^= s_ << 5;
-    return static_cast<float>(s_) * (2.0f / 4294967296.0f) - 1.0f;
-  }
-  float unipolar() { return 0.5f * (bipolar() + 1.0f); }
-
- private:
-  uint32_t s_;
-};
-
-void normalize(std::vector<float>& v, float peakTarget) {
-  float peak = 0.0f;
-  for (float s : v) peak = std::max(peak, std::fabs(s));
-  if (peak < 1e-9f) return;
-  const float g = peakTarget / peak;
-  for (float& s : v) s *= g;
-}
-
-std::vector<float> toStereo(const std::vector<float>& mono) {
-  std::vector<float> st(mono.size() * 2);
-  for (size_t i = 0; i < mono.size(); ++i) st[2 * i] = st[2 * i + 1] = mono[i];
-  return st;
-}
+using synth::normalize;
+using synth::Rng;
+using synth::toStereo;
 
 std::vector<float> synthClap(float sr) {
   const int n = static_cast<int>(0.35f * sr);
@@ -57,38 +33,6 @@ std::vector<float> synthClap(float sr) {
   }
   normalize(out, 0.8f);
   return out;
-}
-
-std::vector<float> synthApplauseChannel(float sr, uint32_t seed) {
-  const int n = static_cast<int>(2.4f * sr);
-  std::vector<float> out(n, 0.0f);
-  Rng rng(seed);
-  Biquad bp;
-  bp.setBandpass(1600.0f, 0.7f, sr);
-  float env = 0.0f;
-  const float decay = std::exp(-1.0f / (0.004f * sr));
-  for (int i = 0; i < n; ++i) {
-    const float t = static_cast<float>(i) / sr;
-    const float swell = std::min(1.0f, t / 0.5f) * (t < 1.7f ? 1.0f : std::exp(-(t - 1.7f) / 0.25f));
-    if (rng.unipolar() < 0.0016f * swell) env = 0.35f + 0.65f * rng.unipolar();
-    env *= decay;
-    out[i] = bp.process(rng.bipolar()) * env + 0.03f * swell * bp.process(rng.bipolar());
-  }
-  return out;
-}
-
-std::vector<float> synthApplause(float sr) {
-  std::vector<float> l = synthApplauseChannel(sr, 101);
-  std::vector<float> r = synthApplauseChannel(sr, 202);
-  float peak = 0.0f;
-  for (size_t i = 0; i < l.size(); ++i) peak = std::max(peak, std::max(std::fabs(l[i]), std::fabs(r[i])));
-  const float g = peak > 1e-9f ? 0.75f / peak : 1.0f;
-  std::vector<float> st(l.size() * 2);
-  for (size_t i = 0; i < l.size(); ++i) {
-    st[2 * i] = l[i] * g;
-    st[2 * i + 1] = r[i] * g;
-  }
-  return st;
 }
 
 std::vector<float> synthKick(float sr) {
@@ -221,17 +165,19 @@ void SfxBank::prepare(float sampleRate) {
   sampleRate_ = sampleRate;
 
   storeStereo(kClap, toStereo(synthClap(sampleRate)));
-  storeStereo(kApplause, synthApplause(sampleRate));
+  storeStereo(kApplause, synthApplauseSfx(sampleRate));
   storeStereo(kKick, toStereo(synthKick(sampleRate)));
   storeStereo(kSnare, toStereo(synthSnare(sampleRate)));
   storeStereo(kAirHorn, toStereo(synthAirHorn(sampleRate)));
   storeStereo(kWhistle, toStereo(synthWhistle(sampleRate)));
   storeStereo(kBell, toStereo(synthBell(sampleRate)));
   storeStereo(kLaser, toStereo(synthLaser(sampleRate)));
+
+  for (int slot = kLaugh; slot < kSlots; ++slot) storeStereo(slot, synthLiveSfx(slot, sampleRate));
 }
 
 bool SfxBank::loadPcm(int slot, const float* interleaved, int frames, int channels, int sourceRate) {
-  if (slot < 0 || slot >= kSlots || interleaved == nullptr) return false;
+  if (!isCustom(slot) || interleaved == nullptr) return false;
   if (frames <= 0 || channels < 1 || sourceRate <= 0 || sampleRate_ <= 0.0f) return false;
 
   const double ratio = static_cast<double>(sourceRate) / static_cast<double>(sampleRate_);
@@ -260,6 +206,12 @@ bool SfxBank::loadPcm(int slot, const float* interleaved, int frames, int channe
 bool SfxBank::hasSample(int slot) const {
   if (slot < 0 || slot >= kSlots) return false;
   return slots_[slot].load(std::memory_order_acquire) != nullptr;
+}
+
+int SfxBank::sampleFrames(int slot) const {
+  if (slot < 0 || slot >= kSlots) return 0;
+  const Sample* s = slots_[slot].load(std::memory_order_acquire);
+  return s == nullptr ? 0 : s->frames;
 }
 
 void SfxBank::trigger(int slot, float gain) {

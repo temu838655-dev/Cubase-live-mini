@@ -1,10 +1,5 @@
 package com.cubaselive.mini.ui.studio
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,28 +120,17 @@ fun StatusChip(status: EngineStatus, modifier: Modifier = Modifier) {
             .semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(color = color, pulsing = status == EngineStatus.Running)
+        StatusDot(color = color)
         Spacer(Modifier.width(8.dp))
         Text(label, style = Studio.Label.copy(color = color, fontSize = 11.sp))
     }
 }
 
 @Composable
-private fun StatusDot(color: Color, pulsing: Boolean) {
-    val pulse = if (pulsing && !LocalLowEnd.current) {
-        rememberInfiniteTransition(label = "statusDot").animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(durationMillis = 900), RepeatMode.Reverse),
-            label = "statusDotAlpha",
-        )
-    } else {
-        null
-    }
+private fun StatusDot(color: Color) {
     Box(
         Modifier
             .size(8.dp)
-            .graphicsLayer { alpha = pulse?.value ?: 1f }
             .background(color, CircleShape),
     )
 }
@@ -505,6 +488,21 @@ fun MixerPanel(
 ) {
     StudioPanel(UiText.PANEL_MIXER, modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SwitchRow(
+                title = UiText.MIX_AGC_TITLE,
+                subtitle = UiText.MIX_AGC_SUBTITLE,
+                checked = mixer.agcOn,
+                onCheckedChange = { on -> onChange { it.copy(agcOn = on) } },
+            )
+            if (mixer.agcOn) {
+                StudioSlider(
+                    label = UiText.MIX_AGC_MAX,
+                    valueText = UiText.dbSigned(mixer.agcMaxGainDb),
+                    value = mixer.agcMaxGainDb,
+                    onValueChange = { v -> onChange { it.copy(agcMaxGainDb = v) } },
+                    range = 6f..36f,
+                )
+            }
             StudioSlider(
                 label = UiText.MIX_MIC,
                 valueText = UiText.dbSigned(mixer.inputGainDb),
@@ -545,11 +543,36 @@ fun MixerPanel(
 
 // ---- sfx ----
 
+private const val PAD_COLUMNS = 4
+private const val CUSTOM_FIRST_SLOT = 8
+
+@Composable
+private fun PadGrid(pads: List<SfxPad>, tint: Color, onTrigger: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (rowPads in pads.chunked(PAD_COLUMNS)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (pad in rowPads) {
+                    SfxPadButton(
+                        emoji = pad.emoji,
+                        label = pad.name,
+                        tint = tint,
+                        onTrigger = { onTrigger(pad.slot) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(PAD_COLUMNS - rowPads.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
 @Composable
 fun SfxPanel(
     custom: Map<Int, String>,
     message: String?,
+    enabled: Boolean,
     onTrigger: (Int) -> Unit,
+    onStop: () -> Unit,
     onPick: (Int) -> Unit,
     onRemove: (Int) -> Unit,
     onDismissMessage: () -> Unit,
@@ -563,35 +586,33 @@ fun SfxPanel(
         UiText.PANEL_SFX,
         modifier,
         accent = Studio.Warning,
-        trailing = {
-            StudioChip(
-                label = if (editing) UiText.SFX_DONE else UiText.SFX_EDIT,
-                selected = editing,
-                onClick = { editing = !editing },
-            )
-        },
+        trailing = { GhostButton(UiText.SFX_STOP_ALL, onStop, color = Studio.Danger) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (row in 0 until 2) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (col in 0 until 4) {
-                        val slot = row * 4 + col
-                        SfxPadButton(
-                            emoji = UiText.SFX_EMOJI[slot],
-                            label = UiText.SFX_NAMES[slot],
-                            tint = tints[col],
-                            onTrigger = { onTrigger(slot) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+            if (!enabled) InlineMessage(text = UiText.SFX_NEEDS_ENGINE, tone = Tone.Warning)
+
+            for (category in SfxCategory.entries) {
+                Text(category.title, style = Studio.Label, modifier = Modifier.padding(top = 4.dp))
+                PadGrid(pads = SfxCatalog.inCategory(category), tint = category.tint, onTrigger = onTrigger)
             }
 
-            Text(UiText.SFX_CUSTOM, style = Studio.Label, modifier = Modifier.padding(top = 4.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(UiText.SFX_CUSTOM, style = Studio.Label, modifier = Modifier.weight(1f))
+                StudioChip(
+                    label = if (editing) UiText.SFX_DONE else UiText.SFX_EDIT,
+                    selected = editing,
+                    onClick = { editing = !editing },
+                )
+            }
             for (row in 0 until 2) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (col in 0 until 4) {
-                        val slot = 8 + row * 4 + col
+                    for (col in 0 until PAD_COLUMNS) {
+                        val slot = CUSTOM_FIRST_SLOT + row * PAD_COLUMNS + col
                         val name = custom[slot]
                         val tint = tints[col]
                         when {

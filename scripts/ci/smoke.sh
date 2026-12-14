@@ -111,6 +111,13 @@ sleep 6
 shot 02-engine-started
 dump ui-engine-started
 
+# Live-stream pad row under the karaoke strip: laugh, applause, then stop everything.
+tap_text "Cười" exact && { sleep 1; shot 02b-pad-laugh; }
+tap_text "Pháo tay" exact
+sleep 1
+tap_text "Dừng" exact
+sleep 1
+
 # Shrink the player so each feature page has room in the screenshots.
 tap_text "Thu nhỏ" exact
 sleep 3
@@ -157,6 +164,7 @@ done
 
 # Custom sound pads.
 if open_feature "Hiệu ứng" 07-sfx-page; then
+  tap_scroll "Dun dun" exact && { sleep 2; shot 07c-sfx-fun; }
   tap_scroll "Chỉnh pad" exact && { sleep 2; shot 07b-sfx-edit; }
   close_feature
 fi
