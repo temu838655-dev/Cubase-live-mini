@@ -190,7 +190,7 @@ dùng cho tiếng cười (6 âm "ha" có chữ h thở, cao độ rơi dần), 
 phần còn lại là trống / chũm chọe 808 (ba-dum-tss, hồi hộp), kèn đồng (kèn buồn, ta-da, dun dun dun), chuông (đúng), buzzer (sai), còi trượt, còi hụ, boing.
 Mỗi âm được đưa về cùng mức RMS (trần đỉnh 0,9) và có đuôi tắt 12 ms để không bị tiếng lách tách. Tổng hợp mất khoảng 0,1 giây trên máy host, chạy một lần mỗi tần số lấy mẫu.
 `loadPcm` chỉ nhận slot 8–15 nên không ghi đè được âm có sẵn. Phía Kotlin, `SfxCatalog` liệt kê tên, emoji và nhóm (Live & khán giả, Hài & game show, Nhạc cụ & nhịp);
-`LivePadRow` là hàng phím tắt ngay dưới thanh mic (khi engine tắt, nó là một lời nhắc bấm bật mic), `FullscreenPads` là cột phím nhỏ khi xem toàn màn hình.
+`LivePadRow` là hàng phím tắt ngay dưới thanh mic (khi engine tắt, nó là một lời nhắc bấm bật mic; khi đang mở một trang chỉnh thì ẩn đi để nhường chỗ cho trang), `FullscreenPads` là cột phím nhỏ khi xem toàn màn hình.
 Phím phát ngay lúc chạm xuống (không đợi nhả tay) để độ trễ thấp nhất.
 
 8 pad cuối (slot 8–15) nạp từ file người dùng chọn: `SfxLibrary` chép file vào bộ nhớ riêng của app,

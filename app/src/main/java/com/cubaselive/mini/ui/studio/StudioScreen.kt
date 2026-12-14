@@ -188,12 +188,14 @@ private fun StudioContent(
                         onOpenAuto = { openName = Feature.Auto.name },
                         modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                     )
-                    StudioPads(
-                        vm = vm,
-                        state = state,
-                        onOpenAll = { openName = Feature.Sfx.name },
-                        modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 4.dp),
-                    )
+                    if (open == null) {
+                        StudioPads(
+                            vm = vm,
+                            state = state,
+                            onOpenAll = { openName = Feature.Sfx.name },
+                            modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 4.dp),
+                        )
+                    }
                     StudioHome(
                         vm = vm,
                         state = state,
@@ -226,12 +228,14 @@ private fun StudioContent(
                     onOpenAuto = { openName = Feature.Auto.name },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-                StudioPads(
-                    vm = vm,
-                    state = state,
-                    onOpenAll = { openName = Feature.Sfx.name },
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
-                )
+                if (open == null) {
+                    StudioPads(
+                        vm = vm,
+                        state = state,
+                        onOpenAll = { openName = Feature.Sfx.name },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    )
+                }
                 StudioHome(
                     vm = vm,
                     state = state,
