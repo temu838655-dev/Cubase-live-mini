@@ -50,12 +50,12 @@ class EngineCore {
     kMixerParamCount
   };
 
-  enum FxId : int { kFxReverb = 0, kFxHarmony = 1, kFxCount };
+  enum FxId : int { kFxReverb = 0, kFxHarmony = 1, kFxBackingKey = 2, kFxCount };
 
   enum ProbeState : int { kProbeIdle = 0, kProbeCapturing = 1, kProbeDone = 2 };
 
   static constexpr int kMeterCount = 10;
-  static constexpr int kAnalysisCount = 10;
+  static constexpr int kAnalysisCount = 11;
 
   struct Stats {
     std::atomic<int64_t> backingUnderruns{0};
@@ -117,9 +117,10 @@ class EngineCore {
 
   /**
    * Key detection, slow-changing. out[0..4] = sung voice {valid, root 0..11, minor, score, seconds of
-   * evidence}, out[5..9] = backing track, same layout.
+   * evidence}, out[5..9] = backing track, same layout, out[10] = tuning of the backing track in cents
+   * relative to A = 440 Hz (0 while unknown).
    */
-  void readAnalysis(float* out10) const;
+  void readAnalysis(float* out11) const;
 
  private:
   /** Lets an event be reported at most once per period (counted in audio frames). */

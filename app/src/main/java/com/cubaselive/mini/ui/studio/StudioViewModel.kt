@@ -39,6 +39,7 @@ import com.cubaselive.mini.audio.SingerStyle
 import com.cubaselive.mini.audio.StartResult
 import com.cubaselive.mini.audio.TunerParams
 import com.cubaselive.mini.data.AppLog
+import com.cubaselive.mini.data.FactoryPresets
 import com.cubaselive.mini.data.PresetCodec
 import com.cubaselive.mini.data.PresetInfo
 import com.cubaselive.mini.data.PresetTooNewException
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 enum class StudioPhase { Loading, FatalError, NeedPermission, NoInput, Ready }
 
@@ -111,6 +113,8 @@ data class StudioUiState(
     val tuner: TunerParams = TunerParams(),
     val followKey: Boolean = true,
     val keyShift: Int = 0,
+    /** True once the key of the music has been heard, so Auto-Tune has a reference. */
+    val keyKnown: Boolean = false,
     val harmony: HarmonyParams = HarmonyParams(),
     val reverb: ReverbParams = ReverbParams(),
     val mixer: MixerState = MixerState(),
@@ -145,6 +149,9 @@ data class StudioUiState(
         }
 
     val isRunning: Boolean get() = status == EngineStatus.Running
+
+    /** Following the music's key, but no music has been heard yet: Auto-Tune stays out of the way. */
+    val keyWaiting: Boolean get() = followKey && !keyKnown
     val isEngineActive: Boolean get() = status != EngineStatus.Stopped && status != EngineStatus.Error
 
     val suggestLowEnd: Boolean
@@ -228,14 +235,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var saveJob: Job? = null
     private var keyCandidate: Pair<Int, Boolean>? = null
     private var keyCandidateHits = 0
+    private var keyMissedReadings = 0
 
     init {
-        engine.pushAll(rackOf(_state.value))
+        pushRack()
         engine.setRecordBacking(_state.value.recordBacking)
         refreshPermissions()
         refreshPresets()
         viewModelScope.launch {
             engine.analysis.collect { onAnalysis(it) }
+        }
+        viewModelScope.launch {
+            youtube.ui
+                .map { it.videoId }
+                .distinctUntilChanged()
+                .collect { resetKeyDetection() }
         }
         viewModelScope.launch {
             sfxLibrary.names.collect { names -> _state.update { it.copy(customSfx = names) } }
@@ -458,9 +472,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- key and auto-tune ----
 
+    /** What the engine is told: while the music's key is unknown, correction is held back instead of guessing. */
+    private fun effectiveTuner(s: StudioUiState): TunerParams =
+        if (s.keyWaiting) s.tuner.copy(correct = false) else s.tuner
+
+    private fun pushTuner(s: StudioUiState) = engine.setTuner(effectiveTuner(s))
+
+    private fun pushRack(s: StudioUiState = _state.value) {
+        engine.pushAll(rackOf(s).copy(tuner = effectiveTuner(s)))
+    }
+
     fun updateTuner(transform: (TunerParams) -> TunerParams) {
         val next = _state.updateAndGet { it.copy(tuner = transform(it.tuner), activePresetId = null) }
-        engine.setTuner(next.tuner)
+        pushTuner(next)
         scheduleSave()
     }
 
@@ -473,14 +497,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val tuner = if (best != null) {
                     s.tuner.copy(keyRoot = Math.floorMod(best.root + shift, 12), scale = best.scale)
                 } else {
-                    s.tuner.copy(keyRoot = Math.floorMod(s.tuner.keyRoot + semitones, 12))
+                    s.tuner
                 }
                 s.copy(keyShift = shift, tuner = tuner, activePresetId = null)
             } else {
                 s.copy(tuner = s.tuner.copy(keyRoot = Math.floorMod(s.tuner.keyRoot + semitones, 12)), activePresetId = null)
             }
         }
-        engine.setTuner(next.tuner)
+        pushTuner(next)
         scheduleSave()
     }
 
@@ -490,11 +514,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 followKey = false,
                 keyShift = 0,
-                tuner = it.tuner.copy(keyRoot = Math.floorMod(root, 12), scale = scale),
+                tuner = it.tuner.copy(keyRoot = Math.floorMod(root, 12), scale = scale, tuningCents = 0f),
                 activePresetId = null,
             )
         }
-        engine.setTuner(next.tuner)
+        pushTuner(next)
         scheduleSave()
     }
 
@@ -503,45 +527,56 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setFollowKey(on: Boolean) {
         val next = _state.updateAndGet { s ->
             if (!on) {
-                s.copy(followKey = false, activePresetId = null)
+                s.copy(followKey = false, tuner = s.tuner.copy(tuningCents = 0f), activePresetId = null)
             } else {
                 val best = engine.analysis.value.best
                 val tuner = if (best != null) {
-                    s.tuner.copy(keyRoot = Math.floorMod(best.root + s.keyShift, 12), scale = best.scale)
+                    s.tuner.copy(
+                        keyRoot = Math.floorMod(best.root + s.keyShift, 12),
+                        scale = best.scale,
+                        tuningCents = best.tuningCents,
+                    )
                 } else {
                     s.tuner
                 }
-                s.copy(followKey = true, tuner = tuner, activePresetId = null)
+                s.copy(followKey = true, keyKnown = best != null, tuner = tuner, activePresetId = null)
             }
         }
-        engine.setTuner(next.tuner)
+        pushTuner(next)
         scheduleSave()
     }
 
-    /** Forgets what the detector has heard, e.g. when a new song starts. */
+    /** Forgets what the detector has heard, e.g. when a new song starts. Auto-Tune waits for the next key. */
     fun resetKeyDetection() {
         keyCandidate = null
         keyCandidateHits = 0
+        keyMissedReadings = 0
         engine.resetKeyDetection()
+        if (_state.value.keyKnown) {
+            val next = _state.updateAndGet { it.copy(keyKnown = false) }
+            pushTuner(next)
+        }
     }
 
-    /** The detector must agree with itself for about three readings before the key follows it. */
+    /**
+     * Auto-Tune follows only the key of the music. It has to hear the same key for about three
+     * readings before it moves, and it lets go only when the music has clearly gone.
+     */
     private fun onAnalysis(analysis: Analysis) {
-        val best = analysis.best
-        if (best == null) {
+        val music = analysis.best
+        if (music == null) {
             keyCandidate = null
             keyCandidateHits = 0
-            // Until a key is heard, correcting to a guessed key would pull the voice onto wrong notes.
-            val s = _state.value
-            if (s.followKey && s.tuner.scale != ScaleKind.Chromatic) {
-                val next = _state.updateAndGet {
-                    if (!it.followKey) it else it.copy(tuner = it.tuner.copy(scale = ScaleKind.Chromatic))
-                }
-                engine.setTuner(next.tuner)
+            val heardSomething = analysis.backing.seconds > 0f
+            if (_state.value.keyKnown && (!heardSomething || ++keyMissedReadings >= KEY_LOST_READINGS)) {
+                keyMissedReadings = 0
+                val next = _state.updateAndGet { it.copy(keyKnown = false) }
+                pushTuner(next)
             }
             return
         }
-        val seen = best.root to best.minor
+        keyMissedReadings = 0
+        val seen = music.root to music.minor
         if (seen == keyCandidate) keyCandidateHits++ else {
             keyCandidate = seen
             keyCandidateHits = 1
@@ -549,13 +584,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (keyCandidateHits < KEY_STABLE_READINGS) return
 
         val s = _state.value
-        if (!s.followKey) return
-        val root = Math.floorMod(best.root + s.keyShift, 12)
-        if (s.tuner.keyRoot == root && s.tuner.scale == best.scale) return
+        val root = Math.floorMod(music.root + s.keyShift, 12)
+        val tuningChanged = abs(s.tuner.tuningCents - music.tuningCents) >= TUNING_STEP_CENTS
+        val sameKey = s.tuner.keyRoot == root && s.tuner.scale == music.scale
+        if (s.keyKnown && sameKey && !tuningChanged) return
+        AppLog.i("Key", "music key ${music.name} (= ${music.relativeName}), tuning ${music.tuningCents} cents, score ${music.score}")
         val next = _state.updateAndGet {
-            if (!it.followKey) it else it.copy(tuner = it.tuner.copy(keyRoot = root, scale = best.scale))
+            val tuner = if (it.followKey) {
+                it.tuner.copy(
+                    keyRoot = root,
+                    scale = music.scale,
+                    tuningCents = if (tuningChanged || !it.keyKnown) music.tuningCents else it.tuner.tuningCents,
+                )
+            } else {
+                it.tuner
+            }
+            it.copy(keyKnown = true, tuner = tuner)
         }
-        engine.setTuner(next.tuner)
+        pushTuner(next)
     }
 
     // ---- auto voice ----
@@ -567,7 +613,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _autoVoice.value = AutoVoiceUi.Failed(AutoVoiceFailure.EngineOff)
             return
         }
-        resetKeyDetection()
         autoJob = viewModelScope.launch {
             val analyzer = AutoVoiceAnalyzer()
             val totalMs = (AutoVoiceAnalyzer.LISTEN_SECONDS * 1000f).toLong()
@@ -655,7 +700,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 onSuccess = { rack ->
                     val name = _state.value.presets.firstOrNull { it.id == id }?.name ?: ""
                     _state.update { it.withRack(rack).copy(activePresetId = id, presetNotice = PresetNotice.Loaded(name)) }
-                    engine.pushAll(rackOf(_state.value))
+                    pushRack()
                     scheduleSave()
                 },
                 onFailure = { e ->
@@ -725,7 +770,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             recordBacking = settings.recordBacking,
             autoPip = settings.autoPip,
         )
-        val saved = settings.lastRack?.let { PresetCodec.decodeRack(it, RackState()) } ?: return base
+        // A rack saved before the studio defaults existed is replaced once, so everyone starts from the same sound.
+        val current = settings.rackDefaultsVersion >= RACK_DEFAULTS_VERSION
+        settings.rackDefaultsVersion = RACK_DEFAULTS_VERSION
+        val saved = if (current) settings.lastRack?.let { PresetCodec.decodeRack(it, RackState()) } else null
+        if (saved == null) return base.withRack(RackState()).copy(activePresetId = FactoryPresets.STUDIO_ID)
         return base.withRack(saved)
     }
 
@@ -856,7 +905,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private companion object {
+        const val RACK_DEFAULTS_VERSION = 3
         const val KEY_STABLE_READINGS = 3
+        const val KEY_LOST_READINGS = 4
+        const val TUNING_STEP_CENTS = 8f
         const val METER_TICKS_PER_SECOND = 30f
         const val SAVE_DEBOUNCE_MS = 600L
     }

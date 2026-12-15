@@ -111,12 +111,42 @@ sleep 6
 shot 02-engine-started
 dump ui-engine-started
 
+# The first time the mic goes live the app asks, by itself, to hear the player (Auto-Tune follows the music's key).
+adb shell dumpsys window 2>/dev/null | grep -iE "mCurrentFocus" | head -2 > "$OUT/focus-after-start.txt"
+dump ui-capture-dialog
+for label in "Start now" "Start" "Share screen" "Next"; do
+  tap_text "$label" exact && break
+done
+sleep 4
+shot 02a-capture-accepted
+
 # Live-stream pad row under the karaoke strip: laugh, applause, then stop everything.
 tap_text "Cười" exact && { sleep 1; shot 02b-pad-laugh; }
 tap_text "Pháo tay" exact
 sleep 1
 tap_text "Dừng" exact
 sleep 1
+
+# A video link shared to the app must open and start by itself in the small player (no full screen needed).
+adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://youtu.be/dQw4w9WgXcQ" -n "$PKG/com.cubaselive.mini.MainActivity" >/dev/null 2>&1
+sleep 20
+shot 02b2-youtube-small-20s
+sleep 25
+shot 02c-youtube-small-45s
+dump ui-youtube-small
+python3 - "$OUT/ui-youtube-small.xml" <<'PY' > "$OUT/key-chip.txt"
+import sys, xml.etree.ElementTree as ET
+try:
+    tree = ET.parse(sys.argv[1])
+except Exception:
+    print("no ui dump"); sys.exit(0)
+for node in tree.iter("node"):
+    for field in ("text", "content-desc"):
+        t = node.get(field) or ""
+        if "theo nhạc" in t or "chờ nhạc" in t or "nghe nhạc" in t.lower() or "dò tông" in t:
+            print(field + ": " + t)
+PY
+echo "--- key chip / listen row after 45 s of the video:"; cat "$OUT/key-chip.txt"
 
 # Shrink the player so each feature page has room in the screenshots.
 tap_text "Thu nhỏ" exact
@@ -139,19 +169,18 @@ if open_feature "Thiết bị" 04-device-page; then
   close_feature
 fi
 
-# Backing page: playback capture dialog.
+# Backing page: playback capture (already on after the automatic prompt; turn it on here if the prompt was missed).
 if open_feature "Nhạc nền" 05-backing-page; then
-  tap_scroll "BẬT THU NHẠC NỀN" && {
+  tap_scroll "BẬT NGHE NHẠC YOUTUBE" && {
     sleep 4
     shot 05b-capture-dialog
-    dump ui-capture-dialog
     for label in "Start now" "Start" "Share screen" "Next"; do
       tap_text "$label" exact && break
     done
     sleep 5
-    shot 05c-capture-after
-    dump ui-capture-after
   }
+  shot 05c-capture-state
+  dump ui-capture-after
   close_feature
 fi
 
@@ -195,6 +224,8 @@ adb shell dumpsys activity activities 2>/dev/null | grep -iE "pip|PictureInPictu
 adb logcat -d > "$OUT/logcat.txt"
 adb shell am force-stop "$PKG"
 adb shell run-as "$PKG" cat files/logs/engine.log > "$OUT/engine.log" 2>/dev/null || true
+grep -E "\[YouTube\]|\[Capture\]|\[Key\]" "$OUT/engine.log" | tail -40 > "$OUT/youtube-probe.txt" || true
+echo "--- YouTube / capture lines of the app log:"; cat "$OUT/youtube-probe.txt"
 
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then
   echo "CRASH" | tee "$OUT/result.txt"

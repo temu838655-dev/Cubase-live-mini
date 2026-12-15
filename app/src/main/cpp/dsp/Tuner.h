@@ -15,7 +15,10 @@ namespace cl {
 /**
  * Last insert of the vocal rack. It always tracks the sung pitch and the key (so the UI can show
  * them), and when `kCorrect` is on it also pulls the voice to the nearest note of the chosen scale
- * (Auto-Tune). The dry input of each block stays available for the harmony generator.
+ * (Auto-Tune). Correction only acts while a note is being held: a gliding voice (speech, a scoop
+ * between two notes) is left alone, so talking never turns into stair-stepped pitch. The note grid
+ * can be offset by `kTuningCents` so the voice follows a backing track that is not tuned to 440 Hz.
+ * The dry input of each block stays available for the harmony generator.
  */
 class Tuner : public DspProcessor {
  public:
@@ -27,6 +30,7 @@ class Tuner : public DspProcessor {
     kCorrect,       // 0 / 1
     kLowEnd,        // 0 / 1, halves the analysis rate
     kResetKey,      // any write clears the key memory
+    kTuningCents,   // -50..50, offset of the note grid from A = 440 Hz
     kParamCount
   };
 
@@ -52,6 +56,8 @@ class Tuner : public DspProcessor {
   // Audio thread
   const float* dryInput() const { return dry_.data(); }
   const Status& status() const { return status_; }
+  /** True while a steady note is held, i.e. while the correction is allowed to act. */
+  bool holdingNote() const { return holding_; }
   /** Pitch ratio currently applied to the voice (1 when correction is off). */
   float effectiveRatio() const { return 1.0f + wet_ * (ratio_ - 1.0f); }
   int keyRoot() const { return root_; }
@@ -66,6 +72,7 @@ class Tuner : public DspProcessor {
  private:
   void onPitch();
   void publishKey();
+  bool noteIsHeld(float midi);
 
   float sampleRate_ = 48000.0f;
   AtomicParam params_[kParamCount];
@@ -91,6 +98,14 @@ class Tuner : public DspProcessor {
   int unvoicedHops_ = 100;
   float recent_[3] = {0, 0, 0};
   int recentCount_ = 0;
+  static constexpr int kMaxWindow = 16;
+  float window_[kMaxWindow] = {};
+  int windowPos_ = 0;
+  int windowCount_ = 0;
+  int windowSize_ = 8;
+  int steadyHops_ = 0;
+  int unsteadyHops_ = 0;
+  bool holding_ = false;
   int keyHops_ = 0;
   float keyDecay_ = 1.0f;
 

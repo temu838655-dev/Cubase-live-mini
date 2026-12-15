@@ -111,6 +111,9 @@ bool EngineCore::setFxParam(int fxId, int paramId, float value) {
   switch (fxId) {
     case kFxReverb: return reverb_.setParam(paramId, value);
     case kFxHarmony: return harmony_.setParam(paramId, value);
+    case kFxBackingKey:  // any write forgets the key and tuning heard in the music
+      chroma_.requestReset();
+      return true;
     default: return false;
   }
 }
@@ -364,6 +367,7 @@ void EngineCore::readAnalysis(float* out) const {
   out[7] = b.minor ? 1.0f : 0.0f;
   out[8] = b.score;
   out[9] = b.mass;
+  out[10] = chroma_.tuningCents();
 }
 
 void EngineCore::readMeters(float* out) {

@@ -31,6 +31,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_RACK, null)
         set(value) = prefs.edit().putString(KEY_RACK, value).apply()
 
+    /** Which generation of rack defaults the saved rack was made with; older racks are replaced by the studio preset. */
+    var rackDefaultsVersion: Int
+        get() = prefs.getInt(KEY_RACK_VERSION, 0)
+        set(value) = prefs.edit().putInt(KEY_RACK_VERSION, value).apply()
+
     var miniPlayer: Boolean
         get() = prefs.getBoolean(KEY_MINI, false)
         set(value) = prefs.edit().putBoolean(KEY_MINI, value).apply()
@@ -52,5 +57,6 @@ class SettingsStore(context: Context) {
         const val KEY_LOW_END = "low_end"
         const val KEY_FORMAT = "record_format"
         const val KEY_RACK = "last_rack"
+        const val KEY_RACK_VERSION = "rack_defaults_version"
     }
 }

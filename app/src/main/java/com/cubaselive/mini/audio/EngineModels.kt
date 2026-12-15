@@ -110,24 +110,26 @@ internal object CompParam {
 }
 
 /** Defaults equal the C++ defaults in NoiseGate.cpp / Compressor.cpp. */
+/** The defaults of Gate, Compressor, EQ, Reverb and Auto-Tune together are the "Phòng thu chuẩn" studio preset. */
 data class GateParams(
     val enabled: Boolean = true,
     val thresholdDb: Float = -50f,
-    val rangeDb: Float = -60f,
-    val attackMs: Float = 3f,
-    val holdMs: Float = 80f,
-    val releaseMs: Float = 150f,
+    /** A soft expander: the closed gate lowers the noise by 35 dB instead of cutting the mic dead. */
+    val rangeDb: Float = -35f,
+    val attackMs: Float = 2f,
+    val holdMs: Float = 120f,
+    val releaseMs: Float = 220f,
     val hysteresisDb: Float = 4f,
 )
 
 data class CompressorParams(
     val enabled: Boolean = true,
-    val thresholdDb: Float = -18f,
-    val ratio: Float = 3f,
-    val attackMs: Float = 8f,
-    val releaseMs: Float = 120f,
-    val kneeDb: Float = 6f,
-    val makeupDb: Float = 3f,
+    val thresholdDb: Float = -20f,
+    val ratio: Float = 3.5f,
+    val attackMs: Float = 12f,
+    val releaseMs: Float = 140f,
+    val kneeDb: Float = 8f,
+    val makeupDb: Float = 4f,
     val mix: Float = 1f,
 )
 

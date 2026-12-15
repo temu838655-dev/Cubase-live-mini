@@ -1114,6 +1114,288 @@ void testInputAgc() {
 
 }  // namespace
 
+
+/** Voice that glides exponentially from one pitch to another, phase-continuous. */
+std::vector<float> glideVoice(double fromHz, double toHz, int frames, float amp = 0.3f) {
+  std::vector<float> v(static_cast<size_t>(frames));
+  double phase = 0.0;
+  for (int i = 0; i < frames; ++i) {
+    const double x = frames > 1 ? i / static_cast<double>(frames - 1) : 0.0;
+    const double f = fromHz * std::pow(toHz / fromHz, x);
+    phase += kTwoPi * f / kSr;
+    double sum = 0.0;
+    for (int h = 1; h <= 6; ++h) sum += std::sin(h * phase) / h;
+    v[static_cast<size_t>(i)] = amp * static_cast<float>(sum / 1.6);
+  }
+  return v;
+}
+
+struct TunerTrace {
+  int voicedBlocks = 0;
+  int heldBlocks = 0;
+  double sumAbsShift = 0.0;
+};
+
+/** Runs the tuner and records, per voiced block, whether a note was held and how far it was shifted. */
+TunerTrace traceTuner(cl::Tuner& t, std::vector<float>& audio, size_t skipBlocks = 0) {
+  TunerTrace tr;
+  size_t block = 0;
+  for (size_t i = 0; i + 192 <= audio.size(); i += 192, ++block) {
+    t.process(audio.data() + i, 192);
+    if (block < skipBlocks || !t.status().voiced) continue;
+    ++tr.voicedBlocks;
+    if (t.holdingNote()) ++tr.heldBlocks;
+    tr.sumAbsShift += std::fabs(12.0 * std::log2(static_cast<double>(t.effectiveRatio())));
+  }
+  return tr;
+}
+
+void testSingingGate() {
+  std::puts("Auto-Tune only acts on held notes");
+
+  // Speech-like: short syllables that glide through a few semitones, with pauses between them.
+  {
+    std::mt19937 rng(11);
+    std::vector<float> speech;
+    for (int syl = 0; syl < 24; ++syl) {
+      const double base = 105.0 + static_cast<double>(rng() % 50);
+      const double span = (rng() % 2 ? 1.0 : -1.0) * (1.5 + static_cast<double>(rng() % 30) / 10.0);
+      const double toHz = base * std::pow(2.0, span / 12.0);
+      const auto part = glideVoice(base, toHz, static_cast<int>(0.13 * kSr));
+      speech.insert(speech.end(), part.begin(), part.end());
+      speech.insert(speech.end(), static_cast<size_t>(0.07 * kSr), 0.0f);
+    }
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    t.setParam(cl::Tuner::kKeyRoot, 0);
+    t.setParam(cl::Tuner::kScale, cl::kScaleMajor);
+    t.setParam(cl::Tuner::kRetuneMs, 0);  // the harshest setting
+    t.setParam(cl::Tuner::kCorrect, 1);
+    const TunerTrace tr = traceTuner(t, speech);
+    const double heldPct = 100.0 * tr.heldBlocks / std::max(1, tr.voicedBlocks);
+    const double meanShift = tr.sumAbsShift / std::max(1, tr.voicedBlocks);
+    std::printf("  speech: note held in %.0f%% of voiced blocks, mean shift %.3f semitone\n", heldPct, meanShift);
+    CHECK(tr.voicedBlocks > 100);
+    CHECK(heldPct < 20.0);
+    CHECK(meanShift < 0.12);
+  }
+
+  // A held, sharp A4 with vibrato is corrected.
+  {
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    t.setParam(cl::Tuner::kKeyRoot, 0);
+    t.setParam(cl::Tuner::kScale, cl::kScaleMajor);
+    t.setParam(cl::Tuner::kRetuneMs, 20);
+    t.setParam(cl::Tuner::kCorrect, 1);
+    std::vector<float> note = voice(448.0, 0.3f, 96000, 35.0);
+    const TunerTrace tr = traceTuner(t, note, 40);
+    const double heldPct = 100.0 * tr.heldBlocks / std::max(1, tr.voicedBlocks);
+    const double meanShift = tr.sumAbsShift / std::max(1, tr.voicedBlocks);
+    std::printf("  held vibrato note: held %.0f%%, mean shift %.2f semitone (sharp by %.2f)\n", heldPct, meanShift,
+                12.0 * std::log2(448.0 / 440.0));
+    CHECK(heldPct > 85.0);
+    CHECK(meanShift > 0.2);
+  }
+
+  // A scoop from G4 up to A4 is left alone while it moves, then the held A4 is pulled into tune.
+  {
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    t.setParam(cl::Tuner::kKeyRoot, 0);
+    t.setParam(cl::Tuner::kScale, cl::kScaleMajor);
+    t.setParam(cl::Tuner::kRetuneMs, 0);
+    t.setParam(cl::Tuner::kCorrect, 1);
+    std::vector<float> audio = glideVoice(392.0, 449.0, 9600);  // 0.2 s glide, ends 34 cents sharp
+    const auto hold = voice(449.0, 0.3f, 57600);
+    audio.insert(audio.end(), hold.begin(), hold.end());
+    const auto y = runTuner(t, audio);
+    const double hz = measureHz(y, audio.size() - 24000, audio.size());
+    std::printf("  scoop then hold 449 Hz -> %.2f Hz\n", hz);
+    CHECK_NEAR(hz, 440.0, 2.5);
+  }
+}
+
+void testTuningOffset() {
+  std::puts("Note grid follows the backing track's tuning");
+  const double sharpHz = 440.0 * std::pow(2.0, 30.0 / 1200.0);  // A4 + 30 cents
+  {
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    t.setParam(cl::Tuner::kKeyRoot, 0);
+    t.setParam(cl::Tuner::kScale, cl::kScaleMajor);
+    t.setParam(cl::Tuner::kRetuneMs, 0);
+    t.setParam(cl::Tuner::kCorrect, 1);
+    t.setParam(cl::Tuner::kTuningCents, 30.0f);
+    const auto y = runTuner(t, voice(sharpHz, 0.3f, 96000));
+    const double hz = measureHz(y, 48000, 96000);
+    std::printf("  grid +30 cents: %.2f Hz stays near %.2f Hz\n", hz, sharpHz);
+    CHECK_NEAR(hz, sharpHz, 1.5);
+  }
+  {
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    t.setParam(cl::Tuner::kKeyRoot, 0);
+    t.setParam(cl::Tuner::kScale, cl::kScaleMajor);
+    t.setParam(cl::Tuner::kRetuneMs, 0);
+    t.setParam(cl::Tuner::kCorrect, 1);
+    const auto y = runTuner(t, voice(sharpHz, 0.3f, 96000));
+    const double hz = measureHz(y, 48000, 96000);
+    std::printf("  grid 0 cents: %.2f Hz is pulled to 440\n", hz);
+    CHECK_NEAR(hz, 440.0, 1.5);
+  }
+  {
+    cl::Tuner t;
+    t.prepare(kSr, 512);
+    CHECK(t.setParam(cl::Tuner::kTuningCents, 80.0f));
+    CHECK_NEAR(t.getParam(cl::Tuner::kTuningCents), 50.0f, 1e-6f);
+    CHECK(t.setParam(cl::Tuner::kTuningCents, -80.0f));
+    CHECK_NEAR(t.getParam(cl::Tuner::kTuningCents), -50.0f, 1e-6f);
+  }
+}
+
+/** A small "song": chords as a pad, a bass line on the roots and a melody in the key, with noise hits. */
+std::vector<float> synthSong(int tonic, bool minor, double tuneCents, double seconds, unsigned seed) {
+  static const int kMajorSet[7] = {0, 2, 4, 5, 7, 9, 11};
+  static const int kMinorSet[7] = {0, 2, 3, 5, 7, 8, 10};
+  struct Chord { int off; bool minorChord; };
+  const Chord majorProg[4] = {{0, false}, {7, false}, {9, true}, {5, false}};
+  const Chord minorProg[4] = {{0, true}, {8, false}, {3, false}, {10, false}};
+  const Chord* prog = minor ? minorProg : majorProg;
+  const int* scale = minor ? kMinorSet : kMajorSet;
+  const size_t total = static_cast<size_t>(seconds * kSr);
+  std::vector<float> y(total, 0.0f);
+  std::mt19937 rng(seed);
+  const double beat = 0.7;
+  const double detune = tuneCents / 100.0;
+
+  auto tone = [&](size_t from, size_t len, double midi, double amp, double decay) {
+    const double hz = 440.0 * std::pow(2.0, (midi + detune - 69.0) / 12.0);
+    for (int h = 1; h <= 5; ++h) {
+      const double f = hz * h;
+      if (f > 3000.0) break;
+      const double a = amp / h;
+      const double w = kTwoPi * f / kSr;
+      for (size_t i = 0; i < len && from + i < total; ++i) {
+        const double env = std::exp(-decay * static_cast<double>(i) / kSr) * std::min(1.0, static_cast<double>(i) / 60.0);
+        y[from + i] += static_cast<float>(a * env * std::sin(w * static_cast<double>(i) + midi + h));
+      }
+    }
+  };
+
+  for (int bar = 0; static_cast<double>(bar) * 4.0 * beat < seconds; ++bar) {
+    const Chord c = prog[bar % 4];
+    const int root = tonic + c.off;
+    const size_t t0 = static_cast<size_t>(bar * 4.0 * beat * kSr);
+    const size_t barLen = static_cast<size_t>(4.0 * beat * kSr);
+    const int third = c.minorChord ? 3 : 4;
+    for (int iv : {0, third, 7}) tone(t0, barLen, 52 + (((root + iv - 52) % 12) + 12) % 12, 0.10, 0.4);
+    for (int k = 0; k < 4; ++k) {
+      tone(t0 + static_cast<size_t>(k * beat * kSr), static_cast<size_t>(beat * kSr), 36 + ((root % 12) + 12) % 12, 0.22, 3.0);
+    }
+    for (int k = 0; k < 8; ++k) {
+      if (rng() % 6 == 0) continue;
+      const int deg = static_cast<int>(rng() % 7);
+      const int m = 60 + (((tonic + scale[deg] - 60) % 12) + 12) % 12;
+      tone(t0 + static_cast<size_t>(k * beat * 0.5 * kSr), static_cast<size_t>(beat * 0.5 * kSr), m, 0.28, 2.0);
+    }
+    std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+    for (int k = 0; k < 8; ++k) {
+      const size_t s = t0 + static_cast<size_t>(k * beat * 0.5 * kSr);
+      for (size_t i = 0; i < static_cast<size_t>(0.05 * kSr) && s + i < total; ++i) {
+        y[s + i] += 0.08f * std::exp(-static_cast<float>(i) / (0.01f * static_cast<float>(kSr))) * noise(rng);
+      }
+    }
+  }
+  return y;
+}
+
+cl::KeyEstimator::Result analyseSong(const std::vector<float>& mono, float* tuningCents = nullptr) {
+  cl::ChromaAnalyzer an;
+  an.prepare(kSr);
+  std::vector<float> stereo(960 * 2);
+  for (size_t i = 0; i < mono.size(); i += 960) {
+    const size_t n = std::min<size_t>(960, mono.size() - i);
+    for (size_t k = 0; k < n; ++k) stereo[2 * k] = stereo[2 * k + 1] = mono[i + k];
+    an.push(stereo.data(), n);
+  }
+  if (tuningCents) *tuningCents = an.tuningCents();
+  return an.result();
+}
+
+void testSongKeys() {
+  std::puts("Backing track key on synthetic songs, all 24 keys");
+  int correct = 0;
+  int total = 0;
+  int tuningOk = 0;
+  float lowestScore = 1.0f;
+  for (int minor = 0; minor < 2; ++minor) {
+    for (int tonic = 0; tonic < 12; ++tonic) {
+      const double cents = (tonic % 3 == 0) ? 0.0 : (tonic % 3 == 1 ? 28.0 : -28.0);
+      const auto song = synthSong(tonic, minor == 1, cents, 20.0, static_cast<unsigned>(100 + tonic + 12 * minor));
+      float tuning = 0.0f;
+      const auto r = analyseSong(song, &tuning);
+      ++total;
+      lowestScore = std::min(lowestScore, r.score);
+      const bool same = r.valid && cl::KeyEstimator::relativeMajorRoot(r.root, r.minor) ==
+                                       cl::KeyEstimator::relativeMajorRoot(tonic, minor == 1);
+      if (same) ++correct;
+      if (std::fabs(static_cast<double>(tuning) - cents) <= 12.0) ++tuningOk;
+      if (!same) {
+        std::printf("  miss: %s true, got %s (score %.2f, valid %d)\n", cl::keyName(tonic, minor == 1), cl::keyName(r.root, r.minor),
+                    static_cast<double>(r.score), r.valid ? 1 : 0);
+      }
+    }
+  }
+  std::printf("  right notes in %d of %d songs, tuning within 12 cents in %d, lowest score %.2f\n", correct, total, tuningOk,
+              static_cast<double>(lowestScore));
+  CHECK(correct >= 23);
+  CHECK(tuningOk >= 22);
+
+  // A new song: after a reset request the old key is gone and the next one is learned from scratch.
+  {
+    cl::ChromaAnalyzer an;
+    an.prepare(kSr);
+    const auto first = synthSong(0, false, 0.0, 16.0, 7);
+    const auto second = synthSong(7, true, 0.0, 16.0, 8);
+    std::vector<float> stereo(960 * 2);
+    auto feed = [&](const std::vector<float>& mono) {
+      for (size_t i = 0; i < mono.size(); i += 960) {
+        const size_t n = std::min<size_t>(960, mono.size() - i);
+        for (size_t k = 0; k < n; ++k) stereo[2 * k] = stereo[2 * k + 1] = mono[i + k];
+        an.push(stereo.data(), n);
+      }
+    };
+    feed(first);
+    CHECK(an.result().valid);
+    an.requestReset();
+    CHECK(!an.result().valid);
+    feed(second);
+    const auto r = an.result();
+    CHECK(r.valid);
+    CHECK(cl::KeyEstimator::relativeMajorRoot(r.root, r.minor) == cl::KeyEstimator::relativeMajorRoot(7, true));
+  }
+
+  // Talking over silence, or plain noise, never produces a key.
+  {
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> d(-0.2f, 0.2f);
+    std::vector<float> noise(static_cast<size_t>(20.0 * kSr));
+    for (float& v : noise) v = d(rng);
+    CHECK(!analyseSong(noise).valid);
+  }
+  // A single sustained note is not enough to call a key with confidence in the wrong place:
+  // whatever comes out must at least contain that note in its scale.
+  {
+    std::vector<float> tone = voice(cl::midiToHz(62.0f), 0.3f, static_cast<int>(20.0 * kSr));
+    const auto r = analyseSong(tone);
+    if (r.valid) {
+      const bool inKey = cl::inScale(62, r.root, r.minor ? cl::kScaleMinor : cl::kScaleMajor);
+      CHECK(inKey);
+    }
+  }
+}
+
 int main() {
   testScale();
   testFft();
@@ -1123,6 +1405,9 @@ int main() {
   testTuner();
   testKeyEstimator();
   testChromaKey();
+  testSingingGate();
+  testTuningOffset();
+  testSongKeys();
   testHarmony();
   testReverb();
   testEngineIntegration();

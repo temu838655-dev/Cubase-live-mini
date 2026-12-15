@@ -115,13 +115,22 @@ Rack chèn (`DspChain`): `kSlotGate=0`, `kSlotCompressor=1`, `kSlotEq=2`, `kSlot
   cao độ (lặp hoặc bỏ một chu kỳ) với crossfade ≤ 64 mẫu, nên ở ratio ≈ 1 không có méo lược (comb). Nội suy Catmull-Rom.
 - **Auto-Tune (Tuner)**: cao độ trung vị 3, nốt gần nhất trong thang với trễ 0,15 nửa cung, `shift = (đích − hiện tại) × amount`,
   làm mượt theo retune speed (0 = tức thì). Tín hiệu đã sửa trộn qua dốc 12 ms; khi tắt sửa, đường khô không thêm độ trễ.
-  Tham số `nSetDspParam(slot 3, ...)`: 0 keyRoot, 1 thang (0 chromatic, 1 major, 2 minor), 2 retuneMs, 3 amount, 4 correct, 5 lowEnd, 6 resetKey.
-- **Dò key**: tương quan Krumhansl–Schmuckler trên histogram 12 lớp cao độ.
-  - Từ giọng: bộ nhớ 90 s, cần tối thiểu 4 s bằng chứng.
-  - Từ nhạc nền: `ChromaAnalyzer` chạy trên thread thu (trong `pushBacking`), FFT 8192 điểm cửa sổ Hann, bước 4096, chroma 80–2000 Hz;
-    bộ nhớ 45 s, cần tối thiểu 6 s.
-  - Phía Kotlin ưu tiên key nhạc nền hơn key giọng và chỉ chuyển key khi kết quả lặp lại 3 lần liên tiếp (~0,75 s).
-    Chọn key hoặc thang bằng tay sẽ tắt chế độ tự theo key.
+  - **Chỉ chỉnh khi giữ nốt** (`noteIsHeld`): cửa sổ 80 ms của cao độ phải nằm trong 1,2 nửa cung, giữ 3 bước mới bật, mất 2 bước thì nhả (nhả nhanh 30 ms).
+    Tiếng nói và đoạn lướt giữa hai nốt thay đổi cao độ liên tục nên không bao giờ bị "bậc thang".
+  - **Lưới nốt lệch theo bài**: `kTuningCents` (−50..50) dịch lưới nốt, để giọng khớp bài không chuẩn 440 Hz.
+  Tham số `nSetDspParam(slot 3, ...)`: 0 keyRoot, 1 thang (0 chromatic, 1 major, 2 minor), 2 retuneMs, 3 amount, 4 correct, 5 lowEnd, 6 resetKey, 7 tuningCents.
+- **Dò key**: tương quan Pearson với hồ sơ Temperley trên histogram 12 lớp cao độ, kèm histogram nốt trầm (trọng số 0,5) để chọn giữa tông trưởng và tông thứ song song.
+  Kết quả hợp lệ khi đủ bằng chứng và điểm tương quan > 0,40 (tiếng ồn chỉ đạt ≤ 0,30).
+  - Từ nhạc nền: `ChromaAnalyzer` chạy trên thread thu (trong `pushBacking`), FFT 8192 điểm cửa sổ Hann, bước 4096.
+    Đỉnh phổ 80–1500 Hz (và 60–250 Hz cho nốt trầm) nội suy parabol; **ước lượng độ lệch chuẩn** của cả bài (trung bình vòng của khoảng cách tới nốt gần nhất),
+    trừ đi trước khi gom chroma; bỏ đỉnh lệch > 0,3 nửa cung khỏi nốt nào (tiếng ồn, trống, giọng lướt). Bộ nhớ 45 s, cần tối thiểu 6 s.
+    Độ lệch chuẩn xuất ra `out[10]` (cent), chỉ khi đủ tập trung (≥ 0,40) và ≥ 6 cent.
+    `nSetFxParam(BACKING_KEY)` xin thread thu xóa bộ nhớ khi đổi bài.
+  - Từ giọng: Tuner vẫn tính key giọng (bộ nhớ 90 s) nhưng **không dùng** để chỉnh giọng: sửa giọng theo key lấy từ chính giọng chỉ đuổi theo lỗi của nó.
+  - Đo trên 432 bài tổng hợp (24 tông × 6 chuỗi hợp âm × lệch chuẩn 0, ±30 cent, có trống và nhiễu): bản cũ đúng nốt 70,6%, bản mới ≈ 99% (cùng nốt, tính cả tông song song).
+  - Phía Kotlin chỉ theo key nhạc nền và chuyển key khi kết quả lặp lại 3 lần liên tiếp. Chưa nghe được nhạc (`keyWaiting`) thì engine nhận `correct = 0`.
+    Đổi video (id trong URL) thì dò lại từ đầu. Chọn key hoặc thang bằng tay sẽ tắt chế độ tự theo key.
+  - `MainActivity` tự xin quyền nghe âm thanh (MediaProjection) một lần mỗi lần mở app, ngay lúc mic bật lần đầu.
 - **Harmony**: hai bộ dịch cao độ (+2 và +4 bậc trong thang, tính từ nốt đích của Tuner), bè 3 pan trái, bè 5 pan phải,
   nhỏ dần khi không có giọng.
 - **Reverb**: Freeverb stereo (8 comb + 4 allpass mỗi kênh), tín hiệu vào được chuẩn hóa theo feedback để mức ra ổn định.
@@ -181,8 +190,8 @@ không lưu `monitorOn` và `backingGain`. 5 preset có sẵn (chỉ đọc) tro
 - Ngưỡng Gate = nền ồn (phân vị 10) + gain + 9 dB; ngưỡng Compressor = mức to - 8 dB, tỉ lệ 3 hoặc 4 theo độ chênh to nhỏ.
 - EQ Trầm / Giữa / Cao theo âm vực (trung vị MIDI < 55: giọng trầm, >= 62: giọng cao).
 - Kiểu Auto-Tune: Tự nhiên (retune 90 ms, amount 0,7), Ca sĩ (35 ms, 0,9, mặc định), Pop (8 ms, 1,0).
-Áp dụng xong sẽ bật Gate, Compressor, EQ, Reverb, bật Theo key nhạc nền và Auto-Tune. Khi chưa dò được key thì thang tạm là Chromatic,
-để Auto-Tune vẫn kéo về nốt gần nhất thay vì im lặng.
+Áp dụng xong sẽ bật Gate, Compressor, EQ, Reverb, bật Theo key nhạc nền và Auto-Tune. Khi chưa nghe được nhạc, Auto-Tune đứng yên
+cho tới khi có tông của bài (không đoán tông từ giọng).
 
 `SfxBank` có 32 slot. Slot 0–7 (vỗ tay, pháo tay, trống, snare, còi hơi, còi, chuông, laser) và 16–31 (phím live) tổng hợp sẵn khi engine
 `prepare()`, không cần file âm thanh. Slot 16–31 do `SfxLive.cpp` tạo: giọng nói dùng nguồn-lọc (xung răng cưa PolyBLEP + ba bộ cộng hưởng formant + nhiễu thở),
@@ -241,3 +250,24 @@ nên các pad được nạp lại mỗi lần engine khởi động.
 - Tắt tiếng monitor hoàn toàn khi người dùng muốn nghe nhạc nền qua engine (hiện nhạc nền luôn nghe trực tiếp từ WebView).
 - Âm phím live là tổng hợp nên nghe "nhân tạo" hơn tiếng thật; muốn thật hơn cần file ghi âm có bản quyền rõ ràng (nạp qua 8 pad của người dùng).
 - Cửa sổ nổi trên mọi app (overlay) chưa làm; hiện dùng PiP của Android.
+
+## Thông số mặc định "Phòng thu chuẩn"
+
+Mặc định của `GateParams`, `CompressorParams`, `EqParams.DEFAULT_BANDS`, `ReverbParams`, `TunerParams` và `MixerState` là preset `factory:studio`.
+Máy có rack lưu từ bản cũ được thay bằng preset này một lần (`SettingsStore.rackDefaultsVersion`).
+
+| Khối | Giá trị |
+|---|---|
+| Gate | −50 dB, range −35 dB (mềm), attack 2 ms, hold 120 ms, release 220 ms |
+| Compressor | −20 dB, 3,5:1, attack 12 ms, release 140 ms, knee 8 dB, makeup +4 dB |
+| EQ | 100 Hz −2 dB, 300 Hz −1,5 dB, 1 kHz 0, 3 kHz +2 dB, 8 kHz +2,5 dB |
+| Reverb | bật, size 0,5, damp 0,5, mix 20% |
+| Auto-Tune | bật, retune 80 ms, amount 0,85, theo tông nhạc, đứng yên khi chưa có tông |
+| Mic | AGC bật (tối đa +30 dB), limiter cuối chuỗi, monitor bật |
+
+## YouTube tự phát ở khung nhỏ
+
+`YoutubeSession` chèn `PAGE_JS` vào mọi trang: ép H.264, giữ `document.visibilityState = 'visible'` (YouTube không tự dừng khi WebView bị gỡ ra
+gắn vào bố cục khác), ghi nhớ video đã phát hay bị dừng do đổi bố cục. Mỗi video mới có một "người gác" (`startPlaybackGuard`, 14 lần, mỗi giây) đọc
+trạng thái thẻ `<video>`; nếu chưa phát thì gọi `play()`, bấm nút phát của YouTube rồi bấm thật vào giữa khung (tối đa 3 lần). Đã phát một lần thì thôi,
+nên không giành quyền với nút tạm dừng của người hát. Kết quả ghi vào log (`[YouTube]`). Chia sẻ link từ app YouTube (`ACTION_SEND`) mở đúng video.

@@ -13,8 +13,10 @@ import com.cubaselive.mini.audio.TunerParams
 object FactoryPresets {
     data class Entry(val id: String, val name: String, val rack: RackState)
 
+    const val STUDIO_ID = "factory:studio"
+
     private fun eq(bass: Float, mid: Float, treble: Float): EqParams {
-        val base = EqParams()
+        val base = EqParams(bands = EqParams.FLAT_BANDS)
         return base.withBand(EqParams.BASS) { it.copy(gainDb = bass) }
             .withBand(EqParams.MID) { it.copy(gainDb = mid) }
             .withBand(EqParams.TREBLE) { it.copy(gainDb = treble) }
@@ -22,9 +24,15 @@ object FactoryPresets {
 
     val all: List<Entry> = listOf(
         Entry(
+            id = STUDIO_ID,
+            name = "Phòng thu chuẩn",
+            rack = RackState(),
+        ),
+        Entry(
             id = "factory:natural",
             name = "Giọng live tự nhiên",
             rack = RackState(
+                tuner = TunerParams(correct = false),
                 eq = eq(1.5f, 0f, 2.5f),
                 reverb = ReverbParams(enabled = true, size = 0.45f, damp = 0.45f, mix = 0.18f),
             ),
@@ -45,6 +53,7 @@ object FactoryPresets {
             rack = RackState(
                 gate = GateParams(thresholdDb = -45f),
                 compressor = CompressorParams(thresholdDb = -22f, ratio = 4.5f, attackMs = 5f, makeupDb = 5f),
+                tuner = TunerParams(correct = false),
                 eq = eq(2f, 0f, 3f),
                 reverb = ReverbParams(enabled = false),
             ),

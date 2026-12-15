@@ -22,8 +22,10 @@ import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
@@ -37,6 +39,8 @@ import com.cubaselive.mini.ui.shareRecording
 import com.cubaselive.mini.ui.studio.StudioScreen
 import com.cubaselive.mini.ui.studio.StudioViewModel
 import com.cubaselive.mini.ui.theme.StudioTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private val studioViewModel: StudioViewModel by viewModels()
@@ -66,6 +70,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The system consent dialog is shown by itself once per launch, the first time the mic goes live. */
+    private var autoCaptureAsked = false
+
     private var pendingSfxSlot = -1
 
     private val sfxPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -82,6 +89,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         if (savedInstanceState == null && !hasMicPermission()) requestAudioPermissions()
+        if (savedInstanceState == null) openSharedLink(intent)
 
         val settings = (application as CubaseLiveApp).settings
         setContent {
@@ -89,6 +97,13 @@ class MainActivity : ComponentActivity() {
             StudioTheme(lowEnd = lowEnd) {
                 var showSettings by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = showSettings) { showSettings = false }
+
+                val engineActive by remember {
+                    studioViewModel.state.map { it.isEngineActive }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = false)
+                LaunchedEffect(engineActive) {
+                    if (engineActive) startListeningToMusicOnce()
+                }
 
                 Crossfade(
                     targetState = showSettings,
@@ -125,6 +140,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openSharedLink(intent)
+    }
+
+    /** "Share" from the YouTube app opens that video here. */
+    private fun openSharedLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        (application as CubaseLiveApp).youtube.openPasted(text)
+    }
+
     override fun onResume() {
         super.onResume()
         suppressPip = false
@@ -145,6 +173,16 @@ class MainActivity : ComponentActivity() {
         if (isInPictureInPictureMode) return
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
         runCatching { enterPictureInPictureMode(params) }
+    }
+
+    /** Auto-Tune follows the key of the music, so the first time the mic goes live the app asks to hear the player. */
+    private fun startListeningToMusicOnce() {
+        if (autoCaptureAsked) return
+        val hub = (application as CubaseLiveApp).capture
+        if (hub.state.value.isOn || !PlaybackCaptureService.isSupported || !hasMicPermission()) return
+        if (!studioViewModel.state.value.followKey) return
+        autoCaptureAsked = true
+        toggleCapture()
     }
 
     /** Starts or stops listening to the player's audio. Android asks the user for consent every time it starts. */

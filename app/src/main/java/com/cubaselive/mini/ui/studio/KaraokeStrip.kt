@@ -67,6 +67,7 @@ fun KaraokeStrip(
     busy: Boolean,
     tuner: TunerParams,
     followKey: Boolean,
+    keyWaiting: Boolean,
     keyShift: Int,
     meters: StateFlow<Meters>,
     micHealth: StateFlow<MicHealth>,
@@ -102,7 +103,7 @@ fun KaraokeStrip(
             AutoPill(onClick = onOpenAuto)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            KeyStepper(tuner = tuner, followKey = followKey, keyShift = keyShift, onTranspose = onTranspose)
+            KeyStepper(tuner = tuner, followKey = followKey, keyWaiting = keyWaiting, keyShift = keyShift, onTranspose = onTranspose)
             MiniPitch(meters, Modifier.weight(1f))
         }
     }
@@ -196,16 +197,27 @@ private fun AutoPill(onClick: () -> Unit) {
 }
 
 @Composable
-private fun KeyStepper(tuner: TunerParams, followKey: Boolean, keyShift: Int, onTranspose: (Int) -> Unit) {
-    val keyText = if (tuner.scale == ScaleKind.Chromatic) {
-        UiText.STRIP_KEY_ANY
-    } else {
-        NoteNames.key(tuner.keyRoot, tuner.scale == ScaleKind.Minor)
+private fun KeyStepper(
+    tuner: TunerParams,
+    followKey: Boolean,
+    keyWaiting: Boolean,
+    keyShift: Int,
+    onTranspose: (Int) -> Unit,
+) {
+    val minor = tuner.scale == ScaleKind.Minor
+    val keyText = when {
+        keyWaiting -> UiText.STRIP_KEY_NONE
+        tuner.scale == ScaleKind.Chromatic -> UiText.STRIP_KEY_ANY
+        else -> NoteNames.key(tuner.keyRoot, minor)
     }
-    val sub = buildString {
-        append(UiText.STRIP_KEY)
-        if (followKey) append(" · ").append(UiText.STRIP_KEY_FOLLOW)
-        if (keyShift != 0) append(" ").append(UiText.keyShift(keyShift))
+    val sub = when {
+        keyWaiting -> UiText.STRIP_KEY_WAIT
+        tuner.scale == ScaleKind.Chromatic -> UiText.STRIP_KEY
+        else -> buildString {
+            append("= ").append(NoteNames.relativeKey(tuner.keyRoot, minor))
+            if (followKey) append(" · ").append(UiText.STRIP_KEY_FOLLOW)
+            if (keyShift != 0) append(" ").append(UiText.keyShift(keyShift))
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         StepCircle(FeatureIcon.Minus, UiText.KEY_DOWN_DESC) { onTranspose(-1) }
@@ -285,6 +297,7 @@ fun FullscreenBar(
     busy: Boolean,
     tuner: TunerParams,
     followKey: Boolean,
+    keyWaiting: Boolean,
     keyShift: Int,
     meters: StateFlow<Meters>,
     onTogglePower: () -> Unit,
@@ -303,7 +316,7 @@ fun FullscreenBar(
     ) {
         StepCircle(FeatureIcon.Close, UiText.YT_EXIT_FULLSCREEN, onExit)
         PowerButton(status = status, busy = busy, onClick = onTogglePower, size = 52.dp)
-        KeyStepper(tuner = tuner, followKey = followKey, keyShift = keyShift, onTranspose = onTranspose)
+        KeyStepper(tuner = tuner, followKey = followKey, keyWaiting = keyWaiting, keyShift = keyShift, onTranspose = onTranspose)
         MiniPitch(meters, Modifier.width(150.dp))
     }
 }

@@ -95,6 +95,7 @@ private fun VoiceKnobRow(content: @Composable RowScope.() -> Unit) {
 fun AutoTunePanel(
     tuner: TunerParams,
     followKey: Boolean,
+    keyWaiting: Boolean,
     keyShift: Int,
     meters: StateFlow<Meters>,
     analysis: StateFlow<Analysis>,
@@ -116,7 +117,7 @@ fun AutoTunePanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             PitchReadout(meters)
-            KeyRow(tuner = tuner, keyShift = keyShift, followKey = followKey, onTranspose = onTranspose)
+            KeyRow(tuner = tuner, keyShift = keyShift, followKey = followKey, keyWaiting = keyWaiting, onTranspose = onTranspose)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ScaleKind.entries.forEach { kind ->
                     StudioChip(label = kind.label, selected = tuner.scale == kind, onClick = { onScale(kind) })
@@ -178,7 +179,7 @@ private fun StepButton(label: String, description: String, onClick: () -> Unit) 
 }
 
 @Composable
-private fun KeyRow(tuner: TunerParams, keyShift: Int, followKey: Boolean, onTranspose: (Int) -> Unit) {
+private fun KeyRow(tuner: TunerParams, keyShift: Int, followKey: Boolean, keyWaiting: Boolean, onTranspose: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,15 +188,30 @@ private fun KeyRow(tuner: TunerParams, keyShift: Int, followKey: Boolean, onTran
         StepButton(label = "−1", description = UiText.KEY_DOWN_DESC, onClick = { onTranspose(-1) })
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(UiText.KEY_LABEL, style = Studio.Label.copy(fontSize = 10.sp))
+            val minor = tuner.scale == ScaleKind.Minor
             Text(
-                text = if (tuner.scale == ScaleKind.Chromatic) {
-                    tuner.scale.label
-                } else {
-                    NoteNames.key(tuner.keyRoot, tuner.scale == ScaleKind.Minor)
+                text = when {
+                    keyWaiting -> UiText.STRIP_KEY_NONE
+                    tuner.scale == ScaleKind.Chromatic -> tuner.scale.label
+                    else -> NoteNames.key(tuner.keyRoot, minor)
                 },
-                style = Studio.BigValue.copy(fontSize = 30.sp, color = Studio.Accent),
+                style = Studio.BigValue.copy(fontSize = 30.sp, color = if (keyWaiting) Studio.TextDisabled else Studio.Accent),
             )
-            val sub = if (followKey) UiText.keyShift(keyShift) else ""
+            val sub = buildString {
+                if (keyWaiting) {
+                    append(UiText.STRIP_KEY_WAIT)
+                } else if (tuner.scale != ScaleKind.Chromatic) {
+                    append(UiText.keyPair(NoteNames.key(tuner.keyRoot, minor), NoteNames.relativeKey(tuner.keyRoot, minor)))
+                }
+                if (followKey && keyShift != 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append(UiText.keyShift(keyShift))
+                }
+                if (!keyWaiting && followKey && tuner.tuningCents != 0f) {
+                    if (isNotEmpty()) append(" · ")
+                    append(UiText.tuning(tuner.tuningCents))
+                }
+            }
             if (sub.isNotEmpty()) Text(sub, style = Studio.Label.copy(fontSize = 11.sp))
         }
         StepButton(label = "+1", description = UiText.KEY_UP_DESC, onClick = { onTranspose(1) })
@@ -207,8 +223,7 @@ private fun DetectedKeys(analysis: StateFlow<Analysis>, onReset: () -> Unit) {
     val a by analysis.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (a.backing.valid || a.backing.seconds > 0f) DetectedLine(UiText.KEY_FROM_BACKING, a.backing)
-            DetectedLine(UiText.KEY_FROM_VOICE, a.voice)
+            DetectedLine(UiText.KEY_FROM_BACKING, a.backing)
         }
         GhostButton(UiText.KEY_RESET, onReset, color = Studio.TextSecondary)
     }
@@ -219,7 +234,11 @@ private fun DetectedLine(label: String, key: DetectedKey) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("$label: ", style = Studio.BodyDim)
         Text(
-            text = if (key.valid) "${key.name} · ${UiText.confidence(key.score)}" else UiText.KEY_LISTENING,
+            text = when {
+                key.valid -> "${key.name} = ${key.relativeName} · ${UiText.confidence(key.score)}"
+                key.seconds > 0f -> UiText.KEY_LISTENING
+                else -> UiText.KEY_NO_MUSIC_YET
+            },
             style = Studio.Value.copy(color = if (key.valid) Studio.Accent else Studio.TextDisabled),
         )
     }

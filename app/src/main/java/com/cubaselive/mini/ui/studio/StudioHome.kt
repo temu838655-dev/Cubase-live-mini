@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cubaselive.mini.audio.CapturePhase
 import com.cubaselive.mini.audio.EngineStatus
 import com.cubaselive.mini.audio.PlaybackCaptureService
 import com.cubaselive.mini.audio.RoutingAdvice
@@ -138,7 +139,7 @@ fun StudioHome(
             label = "home-page",
         ) { page ->
             if (page == null) {
-                FeatureGrid(vm = vm, state = state, onOpen = { onOpenChange(it) })
+                FeatureGrid(vm = vm, state = state, onOpen = { onOpenChange(it) }, onToggleCapture = onToggleCapture)
             } else {
                 FeaturePage(
                     feature = page,
@@ -160,6 +161,7 @@ private fun FeatureGrid(
     vm: StudioViewModel,
     state: StudioUiState,
     onOpen: (Feature) -> Unit,
+    onToggleCapture: () -> Unit,
 ) {
     val capture by vm.capture.collectAsStateWithLifecycle()
     LazyVerticalGrid(
@@ -174,6 +176,15 @@ private fun FeatureGrid(
                 AdviceRow(advice = state.advice.first(), onClick = { onOpen(Feature.Device) })
             }
         }
+        if (state.keyWaiting && state.isRunning) {
+            item(key = "listen", span = { GridItemSpan(maxLineSpan) }) {
+                if (capture.phase == CapturePhase.Active) {
+                    ListenRow(text = UiText.LISTEN_ACTIVE, onClick = null)
+                } else {
+                    ListenRow(text = UiText.LISTEN_START, onClick = onToggleCapture)
+                }
+            }
+        }
         items(Feature.entries, key = { it.name }) { feature ->
             val lit = isLit(feature, state, capture.isOn)
             FeatureTile(
@@ -186,6 +197,32 @@ private fun FeatureGrid(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/** Auto-Tune needs the music's key: asks to listen to the player, or says that it is listening. */
+@Composable
+private fun ListenRow(text: String, onClick: (() -> Unit)?) {
+    val shape = RoundedCornerShape(16.dp)
+    val click = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(Studio.Accent.copy(alpha = 0.12f), shape)
+            .border(1.dp, Studio.Accent.copy(alpha = 0.4f), shape)
+            .then(click)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .background(Studio.Accent, CircleShape),
+        )
+        Text(text, style = Studio.BodyDim.copy(color = Studio.TextPrimary), modifier = Modifier.weight(1f))
     }
 }
 
@@ -309,6 +346,7 @@ private fun FeatureBody(
         Feature.AutoTune -> AutoTunePanel(
             tuner = state.tuner,
             followKey = state.followKey,
+            keyWaiting = state.keyWaiting,
             keyShift = state.keyShift,
             meters = vm.meters,
             analysis = vm.analysis,

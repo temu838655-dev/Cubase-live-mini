@@ -251,11 +251,14 @@ class AudioEngineController(
         NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.RETUNE_MS, p.retuneMs)
         NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.AMOUNT, p.amount)
         NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.CORRECT, if (p.correct) 1f else 0f)
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.TUNING_CENTS, p.tuningCents)
     }
 
     /** Forgets what the detector has heard so far, e.g. when a new song starts. */
     fun resetKeyDetection() {
-        if (isAvailable) NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.RESET_KEY, 1f)
+        if (!isAvailable) return
+        NativeBridge.nSetDspParam(handle, DspSlot.TUNER, TunerParam.RESET_KEY, 1f)
+        NativeBridge.nSetFxParam(handle, FxId.BACKING_KEY, 0, 1f)
     }
 
     fun setHarmony(p: HarmonyParams) {

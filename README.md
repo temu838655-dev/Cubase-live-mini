@@ -28,13 +28,16 @@ thêm 4 secret vào repo: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`
 | EQ 5 băng (chế độ Cơ bản: Bass / Mid / Treble, chế độ Pro: tần số, gain, Q từng băng, có đường cong) | Xong |
 | Reverb phòng thu (size, damp, mix) | Xong |
 | Auto-Tune (dò cao độ YIN, kéo về nốt gần nhất trong thang, retune speed và amount) | Xong |
-| Dò key tự động từ giọng hát và từ nhạc nền, nút +1 / −1 nửa cung và đổi thang | Xong |
+| Dò tông (key) và độ lệch chuẩn của nhạc YouTube đang phát, Auto-Tune chỉ theo tông đó (không lấy giọng hát để đoán tông), nút +1 / −1 nửa cung, đổi thang tay | Xong |
+| Auto-Tune chỉ chỉnh khi bạn giữ một nốt; nói chuyện hoặc lướt giữa hai nốt thì để nguyên giọng, chưa nghe được nhạc thì đứng yên | Xong |
+| Preset "Phòng thu chuẩn" là mặc định (gate mềm, nén 3,5:1, EQ giọng hát, vang 20%, Auto-Tune, AGC): mở app, bật mic và hát | Xong |
 | Hòa âm 3 và 5 theo thang, mỗi bè có âm lượng riêng | Xong |
 | Preset JSON (5 preset có sẵn, lưu / xóa preset riêng, nhớ cấu hình lần trước) | Xong |
 | Trình phát YouTube lớn (16:9 khi xem, toàn màn hình, xoay ngang chia đôi), thu nhỏ (mini), cửa sổ nhỏ (PiP) | Xong |
 | Auto giọng: nghe 8 giây rồi tự chỉnh mic, gate, nén, EQ, tông và Auto-Tune theo giọng bạn (3 kiểu: Tự nhiên, Ca sĩ, Pop) | Xong |
 | Màn chính gọn: nút nguồn mic + tông ở trên, lưới icon 3D, chạm icon nào mở trang chỉnh riêng của mục đó | Xong |
-| Thu âm thanh phát lại của YouTube để dò key nhạc nền và ghi vào bản thu | Xong (Android 10+) |
+| Nghe âm thanh phát lại của YouTube để dò tông nhạc (app tự xin quyền lần đầu bật mic) và ghi vào bản thu | Xong (Android 10+) |
+| Video YouTube tự phát ở khung nhỏ và cửa sổ nhỏ (không cần toàn màn hình), không bị tạm dừng khi đổi bố cục; chia sẻ link từ app YouTube sang app là mở đúng video | Xong |
 | Phím live: 24 âm tổng hợp sẵn (cười, khán giả cười, pháo tay, hoan hô, ồ, tiếc quá, huuu, ba-dum-tss, kèn buồn, đúng / sai, ta-da, hồi hộp, dun dun, còi hụ, boing…) + 8 pad nạp từ file; hàng phím tắt ngay màn chính, cột phím nhỏ khi xem toàn màn hình, nút Dừng cắt mọi âm đang phát | Xong |
 | Tự tăng âm mic (AGC): nâng giọng nhỏ hoặc hát xa mic lên mức dễ nghe, tự giảm khi quá to, có thanh "Tăng tối đa" và gợi ý khi mic vẫn quá nhỏ | Xong |
 | YouTube mượt hơn trên máy yếu: ép trang phát H.264 (tránh giải mã VP9 / AV1 bằng CPU), bỏ các hiệu ứng lặp vô hạn, giảm tần suất vẽ mức mic | Xong |
@@ -110,9 +113,10 @@ ctest --test-dir build-native --output-on-failure
 2. Chọn micro và đầu ra. Nên dùng tai nghe có dây; loa ngoài + mic máy sẽ bị hú.
 3. Bấm nút nguồn tròn trên thanh mic để bật mic, rồi bấm **AUTO** và hát vài câu trong 8 giây: app tự chỉnh theo giọng bạn.
    Muốn chỉnh tay thì chạm icon tương ứng (Auto-Tune, Hòa âm, EQ, Vang, Khử ồn, Nén giọng, Âm lượng, Hiệu ứng, Preset, Thu âm, Nhạc nền, Thiết bị), chỉnh trong trang đó rồi bấm Quay lại.
-4. Mở một bài hát trong khung YouTube (bấm **Toàn màn hình** để xem to, thanh nhỏ phía trên vẫn có nguồn mic và tông). Vào icon **Nhạc nền**, bấm **BẬT THU NHẠC NỀN** (Android hỏi quyền một lần mỗi lần bật) để app dò key nhạc nền
-   và ghi nhạc vào bản thu. Dùng nút **Thu nhỏ** để thu gọn video, **Cửa sổ nhỏ** để giữ video khi sang app khác.
-5. Bật **Auto-Tune**, để **Theo key nhạc nền** hoặc chọn key và thang thủ công; nút +1 / −1 đổi nửa cung ngay trên màn chính.
+4. Mở một bài hát trong khung YouTube. Lần đầu bật mic, Android hỏi quyền nghe âm thanh của app: bấm **Bắt đầu** để app dò tông của nhạc (cần Android 10 trở lên, mất khoảng 10 giây sau khi bài phát).
+   Nếu lỡ từ chối, chạm dòng "Chạm để bật nghe nhạc YouTube" ở màn chính. Dùng nút **Thu nhỏ** để thu gọn video, **Cửa sổ nhỏ** để giữ video khi sang app khác.
+5. Ô **TÔNG** ở thanh mic hiện "chờ nhạc" cho tới khi nghe được tông của bài (ví dụ "C = Am · theo nhạc"; C trưởng và La thứ dùng chung các nốt). Từ lúc đó Auto-Tune kéo giọng về đúng các nốt của bài, kể cả khi bài lệch chuẩn đôi chút.
+   Đổi bài thì app tự dò lại. Muốn tự chọn tông, bấm Trưởng / Thứ trong mục Auto-Tune; nút +1 / −1 đổi nửa cung ngay trên màn chính.
 6. Vào icon **Thiết bị**, bấm **Đo độ trễ** (đặt mic gần loa) để app tự bù độ trễ khi ghi âm.
 7. Máy giật hoặc vỡ tiếng: bật **Chế độ máy yếu** trong Cài đặt (app cũng tự gợi ý sau vài lần xrun).
 8. Gặp lỗi: Cài đặt → **Xuất log lỗi**, gửi file log cho nhà phát triển.

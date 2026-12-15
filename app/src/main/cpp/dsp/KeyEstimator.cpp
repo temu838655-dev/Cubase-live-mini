@@ -5,8 +5,12 @@
 namespace cl {
 
 namespace {
-constexpr float kMajorProfile[12] = {6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f, 2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f};
-constexpr float kMinorProfile[12] = {6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f, 2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f};
+// Temperley (2005) profiles: they cope better than Krumhansl-Schmuckler with the strong fifths and
+// thirds that the overtones of real instruments add.
+constexpr float kMajorProfile[12] = {5.0f, 2.0f, 3.5f, 2.0f, 4.5f, 4.0f, 2.0f, 4.5f, 2.0f, 3.5f, 1.5f, 4.0f};
+constexpr float kMinorProfile[12] = {5.0f, 2.0f, 3.5f, 4.5f, 2.0f, 4.0f, 2.0f, 4.5f, 3.5f, 2.0f, 1.5f, 4.0f};
+constexpr float kBassWeight = 0.5f;
+constexpr float kMinScore = 0.40f;
 
 float correlate(const float* hist, const float* profile, int root) {
   float meanH = 0.0f, meanP = 0.0f;
@@ -31,6 +35,7 @@ float correlate(const float* hist, const float* profile, int root) {
 
 void KeyEstimator::reset() {
   for (float& v : hist_) v = 0.0f;
+  for (float& v : bass_) v = 0.0f;
 }
 
 void KeyEstimator::addPitch(float midi, float weight) {
@@ -48,8 +53,13 @@ void KeyEstimator::addChroma(const float* chroma12, float weight) {
   for (int i = 0; i < 12; ++i) hist_[i] += chroma12[i] * weight;
 }
 
+void KeyEstimator::addBass(const float* bass12, float weight) {
+  for (int i = 0; i < 12; ++i) bass_[i] += bass12[i] * weight;
+}
+
 void KeyEstimator::decay(float factor) {
   for (float& v : hist_) v *= factor;
+  for (float& v : bass_) v *= factor;
 }
 
 KeyEstimator::Result KeyEstimator::estimate(float minMass) const {
@@ -59,15 +69,22 @@ KeyEstimator::Result KeyEstimator::estimate(float minMass) const {
   r.mass = total;
   if (total <= 1e-9f) return r;
 
+  float bassTotal = 0.0f;
+  for (float v : bass_) bassTotal += v;
+  const bool useBass = bassTotal > 1e-6f;
+  const float norm = useBass ? 1.0f / (1.0f + kBassWeight) : 1.0f;
+
   float best = -2.0f;
   for (int root = 0; root < 12; ++root) {
-    const float maj = correlate(hist_, kMajorProfile, root);
+    float maj = correlate(hist_, kMajorProfile, root);
+    if (useBass) maj = (maj + kBassWeight * correlate(bass_, kMajorProfile, root)) * norm;
     if (maj > best) {
       best = maj;
       r.root = root;
       r.minor = false;
     }
-    const float min = correlate(hist_, kMinorProfile, root);
+    float min = correlate(hist_, kMinorProfile, root);
+    if (useBass) min = (min + kBassWeight * correlate(bass_, kMinorProfile, root)) * norm;
     if (min > best) {
       best = min;
       r.root = root;
@@ -75,7 +92,7 @@ KeyEstimator::Result KeyEstimator::estimate(float minMass) const {
     }
   }
   r.score = best;
-  r.valid = total >= minMass && best > 0.0f;
+  r.valid = total >= minMass && best > kMinScore;
   return r;
 }
 
