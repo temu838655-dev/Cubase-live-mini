@@ -1,0 +1,9 @@
+2026-12-15 23:50:09.111 [I][Log] ==== log opened ====
+2026-12-15 23:50:09.111 [I][App] ==== com.cubaselive.mini.debug 1.3.0-debug (19) ====
+2026-12-15 23:50:09.184 [I][Device] Thiết bị: Google sdk_gphone64_x86_64 (emu64xa) Android: 14 (API 34) ABI: x86_64, arm64-v8a Native sample rate: 48000 Native frames/buffer: 1088 Feature low_latency: false Feature audio.pro: false App: 1.3.0-debug (19)
+2026-12-15 23:50:09.774 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-15 23:50:13.513 [I][Devices] added: 2:type2:sdk_gphone64_x86_64:out, 5:type18:sdk_gphone64_x86_64:out, 8:type15:sdk_gphone64_x86_64:in, 10:type18:sdk_gphone64_x86_64:in, 14:type25:sdk_gphone64_x86_64:in, 12:type16:sdk_gphone64_x86_64:in
+2026-12-15 23:50:13.513 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-15 23:50:14.196 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-15 23:51:17.308 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
+2026-12-15 23:51:17.359 [I][Devices] inputs=[8:Mic điện thoại] outputs=[2:Loa ngoài]
